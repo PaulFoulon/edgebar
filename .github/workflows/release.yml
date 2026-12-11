@@ -1,0 +1,83 @@
+# Publishes a release, started by hand: Actions → Release → Run workflow, with the version (e.g. 1.2.0). The app is
+# built on a GitHub macOS runner by .github/release.sh and signed with the EdgeBar certificate; the tag v1.2.0 is
+# created on the last commit of main, and the release v1.2.0 gets EdgeBar.zip and appcast.xml, the update feed the app
+# reads (releases/latest/download/appcast.xml).
+# Repository secrets: EDGEBAR_CERTIFICATE_P12, EDGEBAR_CERTIFICATE_PASSWORD, SPARKLE_PRIVATE_KEY
+# (see .github/release.sh).
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, e.g. 1.2.0 (creates the tag v1.2.0)"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1   # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Before the build: from main only, a new tag, and a version higher than the latest release (which is what new
+      # users download).
+      - name: Check the branch and the version
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Releases are published from main only"; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]] || { echo "::error::The version must look like 1.2.0"; exit 1; }
+          if gh release view "v$VERSION" >/dev/null 2>&1 \
+              || git ls-remote --exit-code --tags origin "refs/tags/v$VERSION" >/dev/null 2>&1; then
+              echo "::error::v$VERSION already exists"; exit 1
+          fi
+          LATEST=$(gh release view --json tagName --jq .tagName 2>/dev/null || true)
+          LATEST="${LATEST#v}"
+          newer() {   # true when version $1 is higher than version $2
+              awk -v a="$1" -v b="$2" 'BEGIN { split(a, x, "."); split(b, y, ".")
+                  for (i = 1; i <= 3; i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
+                  exit 1 }'
+          }
+          if [ -n "$LATEST" ] && ! newer "$VERSION" "$LATEST"; then
+              echo "::error::$VERSION is not higher than the latest release ($LATEST)"; exit 1
+          fi
+          echo "Publishing $VERSION (latest release: ${LATEST:-none})"
+
+      - name: Build, sign and package
+        env:
+          VERSION: ${{ inputs.version }}
+          EDGEBAR_CERTIFICATE_P12: ${{ secrets.EDGEBAR_CERTIFICATE_P12 }}
+          EDGEBAR_CERTIFICATE_PASSWORD: ${{ secrets.EDGEBAR_CERTIFICATE_PASSWORD }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+        run: .github/release.sh "$VERSION"
+
+      # The release page says which file to download, and labels the files: GitHub also lists the source code archives,
+      # which users do not need.
+      - name: Publish the release
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP="https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/EdgeBar.zip"
+          NOTES="**[Download EdgeBar.zip]($ZIP)**, then move EdgeBar to your Applications folder (Safari unzips it for you).
+          The first time, macOS blocks it: go to System Settings → Privacy & Security and click *Open Anyway*.
+
+          Only EdgeBar.zip is needed: appcast.xml is the update feed EdgeBar reads, and the source code archives are for
+          developers."
+          gh release create "v$VERSION" dist/EdgeBar.zip dist/appcast.xml --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "EdgeBar $VERSION" --notes "$(sed 's/^ *//' <<<"$NOTES")" --generate-notes
+          for a in $(gh api "repos/$GITHUB_REPOSITORY/releases/tags/v$VERSION" --jq '.assets[] | "\(.id):\(.name)"'); do
+              case "${a#*:}" in
+                  EdgeBar.zip) LABEL="EdgeBar for Mac (download this)" ;;
+                  appcast.xml) LABEL="Update feed used by the app (not needed)" ;;
+                  *) continue ;;
+              esac
+              gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/${a%%:*}" -f label="$LABEL" >/dev/null
+          done

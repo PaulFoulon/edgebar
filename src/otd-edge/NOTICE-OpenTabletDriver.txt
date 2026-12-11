@@ -1,0 +1,18 @@
+EdgeBar bundles the background driver of OpenTabletDriver 0.6.8.1 (macOS arm64), unmodified:
+OpenTabletDriver.Daemon, taken as is from the official release below and packed in
+OpenTabletDriver.Daemon-0.6.8.1-osx-arm64.tar.xz (SHA-256 of the driver itself:
+145dfb3be3a89d9693eab54bdf6c1f76a6c9d2eb63e0763e176c6df984c1de75).
+
+OpenTabletDriver - open-source graphics tablet driver
+Copyright (C) InfinityGhost, X9VoiD and the OpenTabletDriver contributors
+License: GNU Lesser General Public License, version 3 or later (full text: LICENSE-OpenTabletDriver-LGPL-3.0.txt,
+which supplements the GNU General Public License version 3: LICENSE-GPL-3.0.txt)
+Source code of this version: https://github.com/OpenTabletDriver/OpenTabletDriver/tree/v0.6.8.1
+Taken from: https://github.com/OpenTabletDriver/OpenTabletDriver/releases/download/v0.6.8.1/OpenTabletDriver-0.6.8.1_osx-arm64.tar.gz
+  (SHA-256 bbd3957ba5a8809e377cda0b746c9a0578d382970375a8ee3f51db68f7b2e328)
+
+OpenTabletDriver is a separate program, placed in EdgeBar.app/Contents/Helpers/OpenTabletDriver.app (with a minimal
+Info.plist written by .github/build.sh, and signed ad hoc again like the original; the code is unchanged).
+It can be replaced by another version or by your own build from the source above.
+The "Edge below the Mac" module (EdgeSousLeMac.dll) is part of EdgeBar (GPL-3.0-or-later)
+and uses OpenTabletDriver's plugin interface (OpenTabletDriver.Plugin, LGPL-3.0).

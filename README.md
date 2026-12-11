@@ -1,0 +1,60 @@
+# EdgeBar
+
+A free macOS app for the Corsair XENEON EDGE touch screen.
+
+Official macOS support for the XENEON EDGE is very limited. EdgeBar aims to make the Edge as pleasant as possible to
+use on a Mac.
+
+![The EdgeBar window](.github/screenshot.png)
+
+> **Experimental project**, tested only on macOS 26.6 with one XENEON EDGE. Use it at your own risk
+> (see [Warning](#warning)).
+
+Not affiliated with or endorsed by Corsair. XENEON and CORSAIR are trademarks of Corsair.
+
+## Download
+
+**[Download the latest version](https://github.com/PaulFoulon/edgebar/releases/latest/download/EdgeBar.zip)**
+(Mac with Apple silicon, macOS 13 or later)
+
+1. Move EdgeBar to your Applications folder (Safari unzips the download for you; otherwise double-click
+   `EdgeBar.zip` first).
+2. Open it. The first time, macOS blocks it: go to System Settings → Privacy & Security and click *Open Anyway*.
+3. Allow EdgeBar in System Settings → Privacy & Security → Accessibility.
+
+**Updates**: EdgeBar checks for new versions by itself, or when you click the round arrows at the top right of its
+window. It asks before installing, then restarts on the new version, keeping your settings and permissions.
+
+## Features
+
+- **Display settings**: brightness, contrast, sharpness, colors, and three presets.
+- **Automatic rotation**: the picture turns with the screen.
+- **Touch**: tap, click and drag right on the Edge. Two-finger scroll and right-click with the open-source touch
+  firmware included in the app.
+- **Edge below your Mac**: the mouse, trackpad or Wacom pen moves down onto the Edge as if the two screens touched,
+  and the Dock stays at the bottom of the main screen, even with the Edge below it.
+- **Boot logo**: show your own image when the Edge starts, or put the Corsair logo back.
+- **Sharp picture**: fixes the slightly blurry picture of some units.
+- **Touch panel firmware**: install the open-source firmware ([source](src/touch-firmware/README.md)).
+
+## Warning
+
+EdgeBar is an experimental project, tested only on macOS 26.6 with one XENEON EDGE. Use it at your own risk: it is
+not made or supported by Corsair, and it may void your warranty.
+
+- Changing the boot logo or fixing the picture rewrites the screen's memory. Do not unplug the Edge or let the Mac
+  sleep while it works. Before each write, EdgeBar saves a copy of the screen's memory on your Mac
+  (`~/Library/Application Support/EdgeBar`), so it can be written back if something goes wrong.
+- Going back to Corsair's touch firmware needs its original file, which EdgeBar does not include.
+- EdgeBar only goes online to check for updates.
+
+## Uninstall
+
+Quit EdgeBar and move it to the Trash. To remove everything, also delete `~/Library/Application Support/EdgeBar` and
+the EdgeBar files in `~/Library/Logs`.
+
+## License
+
+EdgeBar is free software under the GNU General Public License v3 or later (see [LICENSE](LICENSE)). It includes
+OpenTabletDriver (LGPL-3.0, see `src/otd-edge/`) and Sparkle (MIT, see `src/sparkle/`); some register names of the
+touch panel firmware come from WCH (Apache-2.0, see `src/touch-firmware/`).

@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- OpenTabletDriver plugin "Edge below the Mac". Built against the 0.6.7 plugin API (net8.0, compatible with the
+       .NET SDK used for development): OpenTabletDriver 0.6.8.1 loads its own OpenTabletDriver.Plugin instead
+       (PluginContext), and the members used here did not change between the two versions (only the nullability
+       annotations differ). -->
+  <PropertyGroup>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- No debug symbols: keeps local build paths out of the DLL. -->
+    <DebugType>none</DebugType>
+    <Deterministic>true</Deterministic>
+    <!-- No git commit hash in the version: the prebuilt DLL stays identical whatever the repository's history. -->
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <Nullable>enable</Nullable>
+    <AssemblyName>EdgeSousLeMac</AssemblyName>
+    <RootNamespace>EdgeBar.OTD</RootNamespace>
+    <CopyLocalLockFileAssemblies>false</CopyLocalLockFileAssemblies>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="OpenTabletDriver.Plugin" Version="0.6.7" ExcludeAssets="runtime" />
+  </ItemGroup>
+</Project>

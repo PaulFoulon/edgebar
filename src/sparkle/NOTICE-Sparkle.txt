@@ -1,0 +1,13 @@
+EdgeBar bundles Sparkle 2.10.1, the update framework for macOS apps, unmodified: Sparkle.framework (placed in
+EdgeBar.app/Contents/Frameworks, with its original ad hoc signature) and its bin/sign_update tool (used only to sign
+releases, not shipped in the app), packed in Sparkle-2.10.1-framework.tar.xz.
+
+Sparkle - https://sparkle-project.org
+Copyright (c) 2006-2013 Andy Matuschak, and the Sparkle contributors (see LICENSE-Sparkle.txt)
+License: MIT, with the external licenses listed in LICENSE-Sparkle.txt
+Source code of this version: https://github.com/sparkle-project/Sparkle/tree/2.10.1
+Taken from: https://github.com/sparkle-project/Sparkle/releases/download/2.10.1/Sparkle-2.10.1.tar.xz
+  (SHA-256 1a856d2a9edb8e628de88121d7be04cf0e2167f8641650b78fca00b14244cf27)
+SHA-256 of the files kept, identical to those of that archive:
+  Sparkle.framework/Versions/B/Sparkle   9c78b2046e7637efeb8ca505d63170bc1557651925dbbfd45ac236845732b05a
+  bin/sign_update                        43c249771bafc3aa581228abae00731a012d324691b8292860896635050be76b

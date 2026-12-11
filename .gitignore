@@ -1,0 +1,7 @@
+.DS_Store
+/EdgeBar.app/
+/.build/
+/src/otd-edge/bin/
+/src/otd-edge/obj/
+/src/touch-firmware/build/
+/dist/
