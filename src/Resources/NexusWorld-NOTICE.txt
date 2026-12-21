@@ -1,0 +1,14 @@
+Nexus World
+===========
+
+Nexus World is an animated world for the XENEON EDGE that EdgeBar can download, keep up to date and launch. It is a
+separate program, published (without source code) as releases of https://github.com/PaulFoulon/nexus-world.
+
+It is NOT covered by EdgeBar's license (GNU GPL v3): Nexus World is proprietary software, all rights reserved (see
+LICENSE.txt in that repository). EdgeBar does not contain it and contains no code of it: src/EdgeBar/NexusWorld.swift
+only reads the release card, downloads the signed package, checks its SHA-256 and its Ed25519 signature, installs the
+game in ~/Library/Application Support/EdgeBar/Nexus World, and talks to it over a local socket. The game runs as its
+own process.
+
+Credits of its music, sounds and fonts are published with each release (nexus-world.credits.txt); the licenses of the
+free libraries it contains are installed with the game (LICENCES-TIERS.txt).

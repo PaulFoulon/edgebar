@@ -134,6 +134,20 @@ final class Model: ObservableObject {
     /// Tablet status line (current driver, tablet connected), updated by TabletteOTD.
     @Published var etatTablette = TabletteOTD.shared.etatTexte
 
+    /// Window zones (ZonesEdge.swift): a window moved or resized on the Edge fits it, next to the windows already there
+    /// (the whole Edge, two thirds, a half, a third, or a free space). Requires the same Accessibility permission as touch.
+    @Published var zonesFenetres: Bool = UserDefaults.standard.bool(forKey: "zonesFenetres") {
+        didSet { UserDefaults.standard.set(zonesFenetres, forKey: "zonesFenetres"); updateTouch() }
+    }
+    /// Menu bar hidden on the Edge (BarreEdge.swift): applications there get its whole height, the MacBook's bar stays
+    /// drawn. The menu bar settings are put back as they were when it is turned off or the app stops. Requires the
+    /// Accessibility permission (the mouse is watched: the Edge's top row, clicks on the MacBook's bar).
+    @Published var barreEdge: Bool = UserDefaults.standard.bool(forKey: "barreEdge") {
+        didSet { UserDefaults.standard.set(barreEdge, forKey: "barreEdge"); updateTouch() }
+    }
+    /// Why that option cannot be used now (nil: it can), followed live (BarreEdge.empechement).
+    @Published var barreEmpechement: String? = BarreEdge.empechement
+
     /// Only claims the touch panel if the app is allowed to generate clicks: otherwise touch would be cut off.
     func updateTouch() {
         touchAllowed = TouchRedirector.hasAccessibility
@@ -141,6 +155,8 @@ final class Model: ObservableObject {
         DockPont.shared.activer(dockPont && touchAllowed)   // before touch: it reads DockPont.actif
         TabletteOTD.shared.activer(dockPont && tabletteOTD && touchAllowed)   // Wacom tablet → OpenTabletDriver (Tablette.swift)
         etatTablette = TabletteOTD.shared.etatTexte
+        ZonesEdge.shared.activer(zonesFenetres && touchAllowed)
+        BarreEdge.shared.activer(barreEdge && touchAllowed)   // before touch: it reads BarreEdge.actif
         if touchEnabled && touchAllowed && !tactileEnPause { touch.start() } else { touch.stop() }
     }
 
@@ -159,6 +175,8 @@ final class Model: ObservableObject {
         // Launch after a crash without the guardian: Wacom may still be suspended or the Edge moved.
         Restauration.remettre { Journal.ecrire("at launch: " + $0) }
         TabletteOTD.shared.changement = { [weak self] in self?.etatTablette = TabletteOTD.shared.etatTexte }
+        BarreEdge.shared.empechementChange = { [weak self] in self?.barreEmpechement = $0 }
+        BarreEdge.shared.annule = { [weak self] in self?.barreEdge = false }
         loadPresets()
         updateConnection()
         rotation = DisplayRotation.current ?? 0
@@ -172,6 +190,7 @@ final class Model: ObservableObject {
     }
 
     private func rotate(to v: UInt8) {
+        guard !NexusWorld.shared.enMarche else { return }   // Nexus mode: the game turns its own picture (NexusWorld.swift)
         guard let deg = orientationToDegrees[v] else { return }
         DisplayRotation.set(deg)
         rotation = Int(deg)
@@ -489,6 +508,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             MisesAJour.shared.lancerEssai(suite == "menu" ? .menu : suite == "sparkle" ? .sparkle : .fenetre)
         }
         MisesAJour.shared.demarrer()   // release builds only (see MisesAJour.swift)
+        NexusWorld.shared.demarrer(model)   // Nexus World: installed, then kept up to date from its public releases
         // while an update downloads, the menu bar icon carries the same green line as the window
         abonnementMiseAJour = MisesAJour.shared.$etat.receive(on: RunLoop.main).sink { [weak self] _ in self?.updateIcon() }
         installerMenu()

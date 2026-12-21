@@ -414,7 +414,7 @@ struct FicheView: View {
         VStack(alignment: .leading, spacing: 16) {
             bandeauOperation
             HStack(alignment: .top, spacing: 16) {
-                VStack(spacing: 14) { groupeAffichage; groupeMicro }
+                VStack(spacing: 14) { groupeAffichage; groupeMicro; groupeNexus }
                 VStack(spacing: 14) { groupeDalle; groupeMac }
             }
             pied
@@ -540,6 +540,39 @@ struct FicheView: View {
             }
             .opacity(m.dockPont ? 1 : 0.5)
             .help("With \"Dock at the bottom of the Mac\", the Wacom tablet would follow the macOS layout (the Edge at the bottom right of the tablet). On: when a Wacom tablet is connected, the app suspends the Wacom driver (nothing is uninstalled) and launches OpenTabletDriver, bundled with the app: the Edge is below the Mac on the tablet. Tip, eraser, pen buttons, ExpressKeys and ring use the Wacom settings of the frontmost application. Not supported: radial menu and Wacom functions 104 and 40. Off: immediate return to the Wacom driver and all its settings.")
+            Separateur()
+            ligneZones
+            Separateur()
+            ligneBarre
+        }
+    }
+
+    /// Menu bar hidden on the Edge (BarreEdge.swift). Greyed out, with the reason, when it cannot be used or is not needed.
+    var ligneBarre: some View {
+        let empechement = m.barreEmpechement
+        return Group {
+            Ligne(icone: "menubar.rectangle", teinte: .gray, titre: "Hide the menu bar on the Edge",
+                  sousTitre: empechement ?? "Apps use the Edge's whole height") {
+                Toggle("Hide the menu bar on the Edge", isOn: Binding(get: { m.barreEdge && empechement == nil },
+                                                                      set: { m.barreEdge = $0 }))
+                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                    .disabled(empechement != nil)
+            }
+            .opacity(empechement == nil ? 1 : 0.5)
+            .help("macOS cannot hide the menu bar of one display only. On: the app turns the menu bar's auto-hide on and keeps the bar from ever showing on the Edge, so applications there get its whole height, while the MacBook's menu bar stays visible all the time, with its menus and icons. For an application whose window is on the Edge, its menus also open at the top of the Edge. Off, when the app quits, or if it stops unexpectedly: your menu bar settings are put back as they were. Your settings come first: if they already hide the menu bar, the Edge already has its whole height and the option is not needed; if you change them in System Settings while it is on, it turns itself off and keeps your choice. Only with a MacBook with a notch as main display and the Edge as the only other display.")
+            if m.barreEdge && empechement == nil && !m.touchAllowed { permission }
+        }
+    }
+
+    /// Window zones (ZonesEdge.swift).
+    var ligneZones: some View {
+        Group {
+            Ligne(icone: "rectangle.split.3x1", teinte: .gray, titre: "Window zones",
+                  sousTitre: "Fit windows to the Edge as you move or resize them") {
+                Toggle("Window zones", isOn: $m.zonesFenetres).toggleStyle(.switch).controlSize(.small).labelsHidden()
+            }
+            .help("Move a window onto the Edge: the Edge shows where it will go, over its whole height, fitted to the windows already there. In the middle of a free space the window fills it, touching its neighbors; toward a side it takes a third, a half or two thirds of the Edge against that side. Resize a window on the Edge: the edge you pull snaps to the thirds, the half, the other windows' edges and the ends of the Edge, and the window gets the whole height. A window that cannot take the size is centered on it. Works with every window, EdgeBar's included, with the mouse, the trackpad, a tablet and touch; only on the Edge. If macOS also tiles the window (dragged to a screen edge), the app puts it back; to avoid seeing macOS's own preview too, turn off System Settings → Desktop & Dock → \"Drag windows to screen edges to tile\".")
+            if m.zonesFenetres && !m.touchAllowed { permission }
         }
     }
 

@@ -132,13 +132,16 @@ final class TouchRedirector {
         }
         // Stays inside the Edge (the exact right/bottom edge belongs to the neighboring display). "Dock at the bottom of
         // the Mac" option: never in the bottom strip, where a touch would summon the Dock on the Edge (DockPont.swift).
+        // "Hide the menu bar on the Edge": never on its top row, where a touch would bring the hidden bar back (BarreEdge.swift).
         let basMax = DockPont.actif ? b.height - DockPont.bandeBas - 1 : b.height - 1
-        return CGPoint(x: b.minX + min(lx * b.width, b.width - 1), y: b.minY + min(ly * b.height, basMax))
+        let hautMin: Double = BarreEdge.actif ? 1 : 0
+        return CGPoint(x: b.minX + min(lx * b.width, b.width - 1), y: b.minY + min(max(ly * b.height, hautMin), basMax))
     }
 
     // MARK: - Mouse events
 
     private func handle(pressed: Bool, x: Int, y: Int) {
+        if NexusWorld.shared.doigts(pressed ? [(0, Double(x) / maxX, Double(y) / maxY)] : []) { return }   // to the game
         guard let p = point(u: Double(x) / maxX, v: Double(y) / maxY) else { return }
         defer { lastPoint = p }
         switch (pressed, state) {
@@ -194,6 +197,8 @@ final class TouchRedirector {
     // MARK: - Multi-touch (patched firmware)
 
     private func handleMultitouch(_ contacts: [TouchContact]) {
+        // Nexus World running: the fingers go to the game, not to the pointer
+        if NexusWorld.shared.doigts(contacts.filter { $0.down }.map { ($0.id, Double($0.x) / maxX, Double($0.y) / maxY) }) { return }
         for action in gestures.feed(contacts, time: ProcessInfo.processInfo.systemUptime) {
             switch action {
             case .single(let pressed, let x, let y):

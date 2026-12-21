@@ -167,7 +167,8 @@ run swiftc -O -target $TARGET src/EdgeBar/*.swift -o "$APP/Contents/MacOS/EdgeBa
     || fail "Swift compilation failed"
 ok "EdgeBar"
 
-# Guardian: restores the Wacom tablet, OpenTabletDriver and the Edge if the app stops without doing it.
+# Guardian: restores the Wacom tablet, OpenTabletDriver, the Edge and the menu bar settings if the app stops without
+# doing it.
 step "Compiling the guardian"
 run swiftc -O -target $TARGET src/EdgeBar/Gardien/main.swift src/EdgeBar/Restauration.swift \
     -o "$APP/Contents/MacOS/EdgeBarGuardian" || fail "Swift compilation failed"

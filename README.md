@@ -33,6 +33,12 @@ window. It asks before installing, then restarts on the new version, keeping you
   firmware included in the app.
 - **Edge below your Mac**: the mouse, trackpad or Wacom pen moves down onto the Edge as if the two screens touched,
   and the Dock stays at the bottom of the main screen, even with the Edge below it.
+- **Window zones**: move a window onto the Edge and it fits next to the windows already there (filling a free space, or
+  a third, a half or two thirds of the Edge), at full height; resize a window on the Edge and its edge snaps to the
+  thirds, the half and the other windows. The Edge shows the result before you let go.
+- **Menu bar hidden on the Edge**: apps on the Edge get its full height; the menu bar stays on the MacBook (a MacBook with
+  a notch, with the Edge as the only other display).
+- **Nexus World**: download, update and launch an animated world on the Edge ([separate program](src/Resources/NexusWorld-NOTICE.txt)).
 - **Boot logo**: show your own image when the Edge starts, or put the Corsair logo back.
 - **Sharp picture**: fixes the slightly blurry picture of some units.
 - **Touch panel firmware**: install the open-source firmware ([source](src/touch-firmware/README.md)).

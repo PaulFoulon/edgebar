@@ -46,6 +46,8 @@ final class DockPont {
     private var reelle = CGRect.null        // real position (below the display above)
     private struct Passage { let id: CGDirectDisplayID; let ecran: CGRect; let x: ClosedRange<CGFloat> }
     private var passages: [Passage] = []    // displays above the real Edge, and the part of their bottom edge that touches it
+    /// Moving up from the top of the Edge leaves it: the bridge back to a display above the Edge's real position.
+    var sortieParLeHaut: Bool { Self.actif && !passages.isEmpty }
 
     // Mouse state
     private var dernier = CGPoint.zero
@@ -306,7 +308,7 @@ final class DockPont {
             let t = min(max((vitesse - vitesseLente) / (vitesseRapide - vitesseLente), 0), 1)
             let seuil = seuilLent + (seuilRapide - seuilLent) * t
             let dureeMin = dureeLente + (dureeRapide - dureeLente) * Double(t)
-            if poussee >= seuil && -debutPoussee.timeIntervalSinceNow >= dureeMin {
+            if poussee >= seuil && -debutPoussee.timeIntervalSinceNow >= dureeMin && !NexusWorld.shared.enMarche {   // not onto Nexus World
                 journal("moving down: speed \(Int(vitesse)) pt/s, push \(Int(poussee)) pt in \(String(format: "%.2f", -debutPoussee.timeIntervalSinceNow)) s")
                 poussee = 0; origine = s.id
                 let q = CGPoint(x: rangee.minX + (p.x - reelle.minX), y: rangee.minY + 1)

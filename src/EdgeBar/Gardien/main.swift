@@ -1,8 +1,18 @@
 // EdgeBarGuardian: launched by the EdgeBar app with its pid. Waits for the app to exit (normally or not); if
-// something is left to restore (etat.json, see Restauration.swift), it restores it: OpenTabletDriver stopped, Wacom relaunched,
-// Edge back at its real position. When quitting normally, the app has already restored everything: the guardian has nothing to do.
+// something is left to restore (etat.json, see Restauration.swift), it restores it: OpenTabletDriver stopped, Wacom
+// relaunched, Edge back at its real position, menu bar settings as they were. When quitting normally, the app has already
+// restored everything: the guardian has nothing to do. Also keeps a display's menu bar drawn for the app ("--barre").
 // Compiled separately (.github/build.sh) together with Restauration.swift.
 import Foundation
+
+// "--barre <display,display…> <1|0>": forces the menu bar drawn on those displays (or back to normal), then quits. The
+// app asks for it from this separate process: forced from the app itself, the bar was not drawn while the app was
+// frontmost (BarreEdge.swift). The window server keeps it after this process quits.
+let args = CommandLine.arguments
+if args.count == 4, args[1] == "--barre" {
+    for e in args[2].split(separator: ",").compactMap({ UInt32($0) }) { BarreMenus.forcerVisible(e, args[3] == "1") }
+    exit(0)
+}
 
 setsid()   // do not get stopped along with the app (the app's process group)
 guard CommandLine.arguments.count > 1, let pid = pid_t(CommandLine.arguments[1]) else { exit(1) }
