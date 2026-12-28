@@ -93,7 +93,9 @@ final class MajCorsairModel: ObservableObject {
     private func confirmer() { accord = false; reel = false; verifierConditions(); phase = .confirmation }
 
     func verifierConditions() {
-        empechement = choix.plan.rien ? (MisesAJour.puceOccupee ? ConditionsMaj(edgeOccupe: true).empechement : nil) : milieu.conditions().empechement
+        // a touch panel left on its bootloader can always be repaired
+        let reparation = choix.plan.rien && TouchFlasher.chargeurPresent
+        empechement = reparation ? (MisesAJour.puceOccupee ? ConditionsMaj(edgeOccupe: true).empechement : nil) : milieu.conditions().empechement
     }
 
     // MARK: Test run
