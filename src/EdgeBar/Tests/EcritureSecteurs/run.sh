@@ -6,5 +6,5 @@ ici="$(cd "$(dirname "$0")" && pwd)"
 src="$ici/../.."
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-swiftc -O "$src/EcritureSecteurs.swift" "$ici/main.swift" -o "$tmp/tests"
+swiftc -O "$src/EcritureSecteurs.swift" "$ici/../PuceSimulee.swift" "$ici/main.swift" -o "$tmp/tests"
 "$tmp/tests" "$@"

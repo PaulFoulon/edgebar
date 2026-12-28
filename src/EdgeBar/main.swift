@@ -495,6 +495,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ n: Notification) {
         // at launch: turns off a sharp picture preview (virtual EDID) left on by a run that did not end normally
         _ = CorrectifFlouModel.shared
+        // once: the first and the last images saved by an earlier EdgeBar join the firmware copies (tried again if it fails)
+        if !UserDefaults.standard.bool(forKey: "copiesReunies") {
+            DispatchQueue.global(qos: .utility).async {
+                do {
+                    try SauvegardeFirmware.reunir(ancien: CorrectifFlouModel.dossier)
+                    UserDefaults.standard.set(true, forKey: "copiesReunies")
+                } catch { Journal.ecrire("firmware copies: \(error)") }
+            }
+        }
         EdgeLogoReader.supprimerAncienneCopie()   // no copy of the screen is kept on the Mac any more
         FenetreEdge.shared.model = model
         FenetreEdge.shared.avantAffichage = { [weak self] in
@@ -530,10 +539,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             if i + 1 < CommandLine.arguments.count { BootLogoModel.shared.preselection(CommandLine.arguments[i + 1]) }
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FenetreEdge.shared.show(page: .logo) }
         }
-        // "--fenetre [image|nettete]": opens the window at launch, on that page if asked (testing)
+        // "--fenetre [image|nettete|firmware]": opens the window at launch, on that page if asked (testing)
         if let i = CommandLine.arguments.firstIndex(of: "--fenetre") {
             let nom = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : ""
-            let page: PageFiche? = nom == "image" ? .image : nom == "nettete" ? .nettete : nil
+            let page: PageFiche? = nom == "image" ? .image : nom == "nettete" ? .nettete : nom == "firmware" ? .firmware : nil
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { FenetreEdge.shared.show(page: page) }
         }
         // "--base <file>": base supplied as a file (development tool), verified like a read
@@ -604,12 +613,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         CorrectifFlouModel.shared.arreterApercu()
     }
 
-    /// No quitting while the logo is being written: the microcontroller would wait forever for the rest.
+    /// No quitting while the logo is being written: the microcontroller would wait forever for the rest. Nor while the touch
+    /// panel firmware is installed: the panel would stay on its bootloader, without touch, until it is installed again.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard EdgeFlasher.ecritureEnCours || CorrectifFlouModel.shared.enCours else { return .terminateNow }
+        guard EdgeFlasher.ecritureEnCours || CorrectifFlouModel.shared.enCours || DalleModel.ecritureEnCours else { return .terminateNow }
         let a = NSAlert()
-        a.messageText = CorrectifFlouModel.shared.enCours ? "Sharp picture fix in progress" : "Logo write in progress"
-        a.informativeText = "Wait for it to finish (a few minutes at most) before quitting the app."
+        a.messageText = MilieuApp.enCours ? "Corsair firmware update in progress"
+            : DalleModel.ecritureEnCours ? "Touch panel firmware installation in progress"
+            : CorrectifFlouModel.shared.enCours ? "Sharp picture fix in progress" : "Logo write in progress"
+        a.informativeText = "Wait for it to finish (a few minutes\(MilieuApp.enCours ? "" : " at most")) before quitting the app."
         a.runModal()
         return .terminateCancel
     }

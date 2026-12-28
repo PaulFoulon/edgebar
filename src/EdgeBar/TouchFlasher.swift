@@ -73,7 +73,7 @@ final class TouchFlasher {
     static let autorisees: [(sha: String, nom: String)] = [
         ("c6ff7656638f28d976afb5e130e93e6de7c5c0f205c8ab76517ee3a9255d4a91", "open-source firmware v0.4 (GPL-3.0, bundled with the app)"),
         ("eca35501e6b0876f4452adeac2099124c28139b9a335cac2ece4088c3130ffb2", "open-source firmware v0.3 (previous version)"),
-        ("47edea6353324b5bfc9a7e582e4f555cfb9cc44d62699908e95e8b2dba24ef05", "official V2.0.26_RC19 (Corsair 1.0.0.14)"),
+        ("47edea6353324b5bfc9a7e582e4f555cfb9cc44d62699908e95e8b2dba24ef05", "official V2.0.26_RC19 (Corsair)"),
         ("f98e260541b178af00871b65cc61de5b1f40f0dba30eb852ae834c76dc5db876", "V2.0.26_RC19 + multi-touch patch (0x3138: f1 47 → fd 57)"),
         ("6bd9c7c39262425bfd2ec933ff80cb607dfd7331b8891c5cc48227712d9d9d4b", "v2.0.25 factory firmware"),
         ("8e5261d1c6e6a905e3bc630e9e7b09c924ff96afd0db91f3230e78a072298ef4", "v2.0.25-mt: factory + multi-touch patch + tagged version"),

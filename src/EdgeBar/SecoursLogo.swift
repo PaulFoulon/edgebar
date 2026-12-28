@@ -20,7 +20,8 @@ import CryptoKit
 enum SecoursLogo {
     /// Zone of the copy, per verified display chip version. 0501V_RC21: the firmware's data in bank 7 end at 0x7CF93;
     /// the copy starts 2 KB further, so that nothing that might read slightly past them ever sees it.
-    static let zones: [String: Range<Int>] = ["0501V_RC21": 0x7D800..<0x80000]
+    /// 20250714V1: the data end at 0x7A507, the same zone is empty.
+    static let zones: [String: Range<Int>] = ["0501V_RC21": 0x7D800..<0x80000, "20250714V1": 0x7D800..<0x80000]
     static let magie: [UInt8] = Array("EDGEBAR-LOGO-1".utf8) + [0, 0]
     static let entete = 72
 

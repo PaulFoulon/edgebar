@@ -207,6 +207,8 @@ final class BootLogoModel: ObservableObject {
     @Published private(set) var envoi: Envoi = .aucun
     /// Name of the logo being written (progress banner of the panel).
     @Published private(set) var envoiNom = ""
+    /// The page asks to confirm the write of the chosen logo.
+    @Published var confirmation = false
     var ecritureActive: Bool { if case .enCours = envoi { return true }; return false }
     private var reglageInterne = false
     /// Base image of the display chip, read once from the screen (no Corsair firmware in the app).
@@ -384,7 +386,7 @@ final class BootLogoModel: ObservableObject {
     /// another logo writes that logo, never "Corsair".
     var remiseCorsair: Bool { choix == .corsair && baseLocale?.imageCorsair != nil }
 
-    func choisir(_ c: LogoChoix) { importe = nil; note = nil; choix = c; envoi = .aucun; recalculer() }
+    func choisir(_ c: LogoChoix) { confirmation = false; importe = nil; note = nil; choix = c; envoi = .aucun; recalculer() }
 
     private func dessinGalerie(_ c: LogoChoix) -> BootLogo.Pixels? {
         switch c {
@@ -461,7 +463,7 @@ final class BootLogoModel: ObservableObject {
         seuil = Double(imp.seuilAuto); inverser = false; taille = 100
         reglageInterne = false
         choix = .importe(u)
-        envoi = .aucun
+        envoi = .aucun; confirmation = false
         note = imp.silhouette ? "Single-color transparent image: its shape becomes the logo."
             : imp.transparente ? (imp.inverseeAuto ? "Dark transparent image: colors inverted." : "Transparent image: its details are kept.")
             : (imp.inverseeAuto ? "Light background detected: colors inverted." : nil)
@@ -506,7 +508,7 @@ final class BootLogoModel: ObservableObject {
         guard let ic = baseLocale?.imageCorsair, let base, !ecritureActive, lecture != .enCours else { return false }
         choisir(.corsair)
         resultat = BootLogo.Resultat(image: ic, rapports: [], modifies: (0..<ic.count).filter { ic[$0] != base[$0] }.count)
-        envoyer(confirmer: false, garderCorrectif: garderCorrectif)
+        envoyer(garderCorrectif: garderCorrectif)
         return ecritureActive
     }
 
@@ -514,10 +516,14 @@ final class BootLogoModel: ObservableObject {
     /// logo areas (and the backup copy of the Corsair logo) change in it. Whatever else the screen holds (sharp picture
     /// fix, anything written by another tool) is kept. ≈ 1 min 30 (≈ 2 min 30 when the microcontroller writes), the Edge's picture goes off twice.
     /// `garderCorrectif`: keep the sharp picture fix if the screen has it (default); false: remove it in the same write.
-    func envoyer(confirmer: Bool = true, garderCorrectif: Bool = true) {
+    /// `demander`: only makes the checks, then the page asks for the confirmation (`confirmation`). A copy of the
+    /// current firmware is kept first (SauvegardeFirmware).
+    func envoyer(demander: Bool = false, garderCorrectif: Bool = true) {
+        confirmation = false
         guard let r = resultat, let base, let bl = baseLocale, !ecritureActive, progressionBase == nil,
               !CorrectifFlouModel.shared.occupe, !DalleModel.ecritureEnCours, !EdgeFlasher.ecritureEnCours else { return }
         let prof = profil
+        if let e = bl.empechement(mcu: nil) { envoi = .echec(e); return }
         // Checks that need no access to the display chip, before asking anything.
         if let a = CorrectifFlou.ficheUnique(base) {
             guard let recu = CorrectifFlou.edidRecu(), recu.count >= 256 else {
@@ -533,40 +539,54 @@ final class BootLogoModel: ObservableObject {
                 envoi = .echec("The original preferred mode is unknown for this display chip: remove the fix from the Sharp picture page."); return
             }
         }
+        if demander { envoi = .aucun; confirmation = true; return }
+        if let e = MilieuApp.empechementEcriture { envoi = .echec(e + " Nothing was written."); return }
         // The logo areas to write, prepared on the base (same chip version, same places in the image read again).
         let logo = BootLogo.octetsZones(r.image, prof)
         let corsairConnu = bl.octetsCorsair
         let officiel = remiseCorsair
         let nomEcrit = officiel ? LogoChoix.corsair.nom : (LogoChoix.galerie.contains(choix) ? choix.nom : "Custom logo")
+        // main thread: the last microcontroller version read by the app
+        let cableSeul = VoieEcriture.pour(EdgeFlasher.mcuLu) == .cableSeul
         let dessinEcrit = try? BootLogo.rendu(r.image, prof.blocs[0]).0
-        let a = NSAlert()
-        a.messageText = officiel ? "Restore the original Corsair logo?" : "Write this logo to the XENEON EDGE?"
-        let pendant = "It takes about 1 min 30 (up to 2 min 30 if the microcontroller has to write): the app first reads the screen's image again (so that nothing else in it "
-            + "is lost), then writes it back with the new logo. The Edge's picture goes off twice: this is normal.\n\n"
-            + "Do not unplug the Edge or put the Mac to sleep meanwhile."
-        if officiel {
-            a.informativeText = "This rewrites the memory of the Edge's display chip. If the write is interrupted, "
-                + "the Edge may stop showing a picture.\n\n" + pendant
-        } else {
-            a.alertStyle = .critical
-            a.informativeText = "Warning: at your own risk.\n\n"
-                + "• This rewrites the memory of the Edge's display chip. It is neither made nor supported by Corsair, "
-                + "and it voids the Corsair warranty of the screen.\n"
-                + "• If the write is interrupted (Edge unplugged, Mac asleep, power cut), the Edge may stop showing a picture.\n"
-                + (corsairConnu != nil
-                    ? "• You can put the original Corsair logo back from this panel later (a copy of it is kept in the chip).\n\n"
-                    : "• The image read from this screen does not contain the original Corsair logo: the app cannot put it back.\n\n")
-                + pendant
+        ecrire(logo: (nomEcrit, dessinEcrit), titre: (officiel ? "official logo" : "custom logo") + (garderCorrectif ? "" : ", sharp picture fix removed"),
+               fini: officiel ? "Corsair logo restored." : "Logo written.", attendue: prof.version, averti: cableSeul) { lue, _, _ in
+            let p = try Self.preparer(lue: lue, logo: logo, corsair: corsairConnu, profil: prof, garderCorrectif: garderCorrectif)
+            return Prete(image: p.image, bilan: p.bilan, version: prof.version)
         }
-        a.addButton(withTitle: officiel ? "Restore" : "Write")
-        a.addButton(withTitle: "Cancel")
-        if confirmer {
-            NSApp.activate(ignoringOtherApps: true)
-            let reponse = a.runModal()
-            guard reponse == .alertFirstButtonReturn else { return }
-        }
+    }
 
-        envoiNom = nomEcrit
+    /// Puts a saved firmware back (reset window, which shows what it does: no second confirmation). Same steps and same
+    /// checks as a logo write. False: it cannot start now.
+    @discardableResult func remettreSauvegarde(_ s: SauvegardeFirmware) -> Bool {
+        guard !ecritureActive, progressionBase == nil, lecture != .enCours,
+              !CorrectifFlouModel.shared.occupe, !DalleModel.ecritureEnCours, !EdgeFlasher.ecritureEnCours else { return false }
+        guard let recu = CorrectifFlou.edidRecu(), recu.count >= 256 else {
+            envoi = .echec("The Edge is not found as a display: connect it to the Mac with its USB-C cable first."); return false
+        }
+        guard CorrectifFlouModel.shared.ecranCorrige() != nil else {
+            envoi = .echec("Turn the sharp picture preview off (Sharp picture › Check…) first."); return false
+        }
+        if let e = MilieuApp.empechementEcriture { envoi = .echec(e + " Nothing was written."); return false }
+        ecrire(logo: nil, titre: "saved firmware \(s.url.lastPathComponent)", fini: "Saved firmware restored.", attendue: nil,
+               averti: VoieEcriture.pour(EdgeFlasher.mcuLu) == .cableSeul) { lue, installee, mcu in
+            _ = try CorrectifFlou.trouver(lue, recu: recu)   // connected over USB-C, and really this chip
+            let p = try s.preparer(lue: lue, affichage: installee, mcu: mcu) { try EdgeFlasher.verifier(image: $0, base: $1, profil: $2) }
+            return Prete(image: p.image, bilan: p.bilan, version: s.version)
+        }
+        return ecritureActive
+    }
+
+    /// What a write sends: the image, what changes in it, and the version the chip has afterwards.
+    private struct Prete { let image: [UInt8], bilan: String, version: String }
+    /// Makes it from the image just read, the display chip version and the microcontroller version. No device access.
+    private typealias Preparation = (_ lue: [UInt8], _ installee: String, _ mcu: String?) throws -> Prete
+
+    /// Starts a write. `logo`: name and drawing of the logo written, nil if it has to be recognized. `attendue`: version the display
+    /// chip must have, nil for any.
+    private func ecrire(logo ecrit: (nom: String, dessin: BootLogo.Pixels?)?, titre: String, fini: String, attendue: String?, averti: Bool,
+                        _ preparation: @escaping Preparation) {
+        envoiNom = ecrit?.nom ?? "Saved firmware"
         branchement?.ignorerJusqua = Date().addingTimeInterval(900)   // lifted 60 s after the end
         etapeEnvoi(.lecture, 0)
         debutRedemarrage(duree: 600)
@@ -579,11 +599,11 @@ final class BootLogoModel: ObservableObject {
             var etat: Envoi
             var nouvelleBase: BaseLocale?
             do {
-                journal("=== write from the app: \(officiel ? "official logo" : "custom logo")" + (garderCorrectif ? "" : ", sharp picture fix removed"))
-                let ecrite = try self.ecrireLogo(logo: logo, corsair: corsairConnu, profil: prof, garderCorrectif: garderCorrectif, journal: journal)
-                nouvelleBase = try? BaseLocale.valider(ecrite, version: prof.version)
-                journal("=== logo written in \(Int(Date().timeIntervalSince(debut))) s")
-                etat = .fini(officiel ? "Corsair logo restored." : "Logo written.")
+                journal("=== write from the app: " + titre)
+                let ecrite = try self.executer(attendue: attendue, averti: averti, preparation: preparation, journal: journal)
+                nouvelleBase = try? BaseLocale.valider(ecrite.image, version: ecrite.version)
+                journal("=== written in \(Int(Date().timeIntervalSince(debut))) s")
+                etat = .fini(fini)
             } catch {
                 journal("logo: FAILED after \(Int(Date().timeIntervalSince(debut))) s: \(error)")
                 etat = .echec("\(error)")
@@ -593,7 +613,11 @@ final class BootLogoModel: ObservableObject {
                 if case .fini = etat {
                     // the base now matches the screen; the logo is known for this session only (never saved)
                     if let b = nouvelleBase { try? b.enregistrer(); self.baseLocale = b; self.calculerVignettes() }
-                    self.lecture = .lue(nomEcrit); self.pixelsEcran = dessinEcrit; self.logoEcran = dessinEcrit.flatMap(BootLogo.image)
+                    if let ecrit {
+                        self.lecture = .lue(ecrit.nom); self.pixelsEcran = ecrit.dessin; self.logoEcran = ecrit.dessin.flatMap(BootLogo.image)
+                    } else if let b = nouvelleBase, let px = try? BootLogo.rendu(b.image, b.profil.blocs[0]).0 {
+                        self.logoEcranLu(px, octets: Array(b.image[b.profil.blocs[0].adr..<b.profil.blocs[0].finZone]))
+                    } else { self.lecture = .inconnue; self.logoEcran = nil }
                     self.recalculer()
                 }
                 self.branchement?.ignorerJusqua = Date().addingTimeInterval(60)
@@ -602,6 +626,26 @@ final class BootLogoModel: ObservableObject {
                 CorrectifFlouModel.shared.actualiser()
             }
         }.start()
+    }
+
+    /// Reads the display chip and keeps a copy of its firmware, before a Corsair update (which holds the app back
+    /// meanwhile). Returns only once the Edge is back and its USB connection has settled. Blocking, off the main thread.
+    static func copierFirmware(journal: @escaping (String) -> Void, progression: @escaping (Double) -> Void) throws -> URL {
+        try autoreleasepool {
+            try EdgeLogoReader.attendreEdgeStable(journal: journal)
+            let f = EdgeFlasher()
+            let attente = Date().addingTimeInterval(3)
+            while !f.present && Date() < attente { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
+            guard let version = f.lireVersions().affichage else { throw EdgeFlasher.Erreur("display chip version unreadable: the copy could not be made") }
+            let usbAvant = CorrectifFlouModel.idUSB()
+            EdgeLogoReader.lectureEnCours = true
+            defer { EdgeLogoReader.lectureEnCours = false }
+            let lue = try EdgeLogoReader.lireImage(taille: BaseLocale.taille, progression: progression)
+            EdgeLogoReader.derniereImage = nil                // the update will change the chip
+            let u = try SauvegardeFirmware.enregistrer(lue, version: version)
+            _ = try CorrectifFlouModel.canalPret(version: version, usbAvant: usbAvant, journal: journal)
+            return u
+        }
     }
 
     /// Steps of a logo write, in order (the panel lists them).
@@ -630,6 +674,7 @@ final class BootLogoModel: ObservableObject {
     static func preparer(lue: [UInt8], logo: [UInt8], corsair: [UInt8]?, profil prof: BootLogo.Profil,
                          garderCorrectif: Bool) throws -> (image: [UInt8], bilan: String) {
         let verifiee = try BaseLocale.valider(lue, version: prof.version)
+        if let e = verifiee.empechement(mcu: nil) { throw EdgeFlasher.Erreur(e) }
         guard verifiee.profil == prof else { throw EdgeFlasher.Erreur("the logo areas are not where the base has them: read the base again") }
         guard var image = SecoursLogo.remettre(lue, octets: logo, profil: prof) else { throw EdgeFlasher.Erreur("logo areas of an unexpected size") }
         if !garderCorrectif, let a = CorrectifFlou.ficheUnique(image), CorrectifFlou.estCorrige(Array(image[a..<a + 128])) {
@@ -643,9 +688,9 @@ final class BootLogoModel: ObservableObject {
         return (image, try EdgeFlasher.verifier(image: image, base: lue, profil: prof))
     }
 
-    /// Runs on a dedicated thread: read, prepare, wait for the chip, write, check. Returns the image written.
-    private func ecrireLogo(logo: [UInt8], corsair: [UInt8]?, profil prof: BootLogo.Profil, garderCorrectif: Bool,
-                           journal: @escaping (String) -> Void) throws -> [UInt8] {
+    /// Runs on a dedicated thread: read, prepare, wait for the chip, write, check. Returns what was written.
+    private func executer(attendue: String?, averti: Bool, preparation: Preparation,
+                          journal: @escaping (String) -> Void) throws -> Prete {
         // 1. versions, then the whole image, read from the screen
         try EdgeLogoReader.attendreEdgeStable(journal: journal)
         let f = EdgeFlasher()
@@ -653,11 +698,15 @@ final class BootLogoModel: ObservableObject {
         let attente = Date().addingTimeInterval(3)
         while !f.present && Date() < attente { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         let v = f.lireVersions()
-        guard v.affichage == prof.version else {
-            throw EdgeFlasher.Erreur("the display chip must be on \(prof.version), like the base (read: \(v.affichage ?? "nothing")): read the base again")
+        guard let installee = v.affichage, attendue == nil || installee == attendue else {
+            throw EdgeFlasher.Erreur(attendue.map { "the display chip must be on \($0), like the base (read: \(v.affichage ?? "nothing")): read the base again" }
+                                     ?? "display chip version unreadable (is the Edge plugged in over USB?)")
         }
-        guard v.mcu?.contains(EdgeFlasher.versionMcu) ?? false else {
-            throw EdgeFlasher.Erreur("microcontroller \(v.mcu ?? "unknown"): the app only knows how to write through \(EdgeFlasher.versionMcu)")
+        journal("installed: display chip \(installee), microcontroller \(v.mcu ?? "?")")
+        switch VoieEcriture.pour(v.mcu) {
+        case .complete: break
+        case .cableSeul: guard averti else { throw EdgeFlasher.Erreur(VoieEcriture.nonAverti) }
+        case .aucune: throw EdgeFlasher.Erreur("microcontroller \(v.mcu ?? "unknown"): version unknown to EdgeBar (nothing written)")
         }
         let usbAvant = CorrectifFlouModel.idUSB()
         let lue: [UInt8]
@@ -668,21 +717,27 @@ final class BootLogoModel: ObservableObject {
         }
         journal("image read: \(lue.count) bytes, \(EdgeLogoReader.relectures) slice re-read(s)")
 
-        // 2. the image read must be this chip's (official image check); only the logo areas change in it
+        // 2. the image read must be this chip's (official image check); only what the preparation allows changes in it
         etapeEnvoi(.preparation)
-        let (image, bilan) = try Self.preparer(lue: lue, logo: logo, corsair: corsair, profil: prof, garderCorrectif: garderCorrectif)
-        journal("prepared: " + bilan)
-        try CorrectifFlouModel.sauverImageLue(lue, version: prof.version)
+        let prete = try preparation(lue, installee, v.mcu), image = prete.image
+        journal("prepared: " + prete.bilan)
+        if image == lue, attendue == nil { return prete }   // saved firmware already in the screen
+        // without the copy, nothing is written; the repair uses it if the write is interrupted
+        journal("copy of the current firmware kept: " + (try SauvegardeFirmware.enregistrer(lue, version: installee)).lastPathComponent)
         let correctifAttendu = CorrectifFlou.ficheUnique(image).map { CorrectifFlou.estCorrige(Array(image[$0..<$0 + 128])) }
+
+        // checked again: the charger may have been unplugged during the read
+        if let e = MilieuApp.empechementEcriture { throw EdgeFlasher.Erreur(e + " Nothing was written.") }
 
         // 3. leaving the read mode restarted the chip, and the Edge's USB reconnects: a NEW connection, once settled
         etapeEnvoi(.redemarrage)
         do {
             EdgeFlasher.ecritureEnCours = true          // from now on: no more frames from the app to the screen
             defer { EdgeFlasher.ecritureEnCours = false }
-            let w = try CorrectifFlouModel.canalPret(version: prof.version, usbAvant: usbAvant, journal: journal)
+            let w = try CorrectifFlouModel.canalPret(version: installee, usbAvant: usbAvant, journal: journal)
             etapeEnvoi(.ecriture, 0)
-            w.versionAffichage = prof.version
+            w.versionAffichage = installee
+            w.versionApres = prete.version == installee ? nil : prete.version
             w.progression = { p in self.etapeEnvoi(.ecriture, p) }
             journal(try w.ecrire(image, simulation: false))
         }
@@ -696,8 +751,9 @@ final class BootLogoModel: ObservableObject {
             if let attendu = correctifAttendu, CorrectifFlou.estCorrige(e) != attendu {
                 throw EdgeFlasher.Erreur("written, but the EDID received does not match the image written: check the Sharp picture page")
             }
+            SauvegardeFirmware.epurer(version: installee)   // only now: until then, no earlier copy is removed
             journal("check: the Edge is back as a display" + (correctifAttendu == true ? ", sharp picture fix in place" : ""))
-            return image
+            return prete
         }
         throw EdgeFlasher.Erreur("written, but the Edge is not back as a display yet: unplug and replug it")
     }
@@ -721,6 +777,10 @@ final class BootLogoModel: ObservableObject {
 
 struct LogoPage: View {
     @ObservedObject var m: BootLogoModel
+    /// Microcontroller version, nil until read.
+    var mcu: String?
+    /// The logo of this Edge can only be shown: why.
+    private var empechement: String? { m.baseLocale?.empechement(mcu: mcu) }
     private let colonnes = Array(repeating: GridItem(.flexible(), spacing: 10), count: 7)
 
     var body: some View {
@@ -843,18 +903,24 @@ struct LogoPage: View {
             } else if let e = m.erreur {
                 etat("exclamationmark.triangle.fill", .orange, e)
             }
-            HStack {
-                Text("Writing takes about 1 min 30; the Edge's picture goes off twice.").font(.system(size: 11)).foregroundStyle(.secondary)
-                Spacer()
-                Button {
-                    m.envoyer()
-                } label: {
-                    Label(m.dejaSurEcran ? "Already on screen" : (m.remiseCorsair ? "Restore the Corsair logo" : "Send to screen"),
-                          systemImage: m.dejaSurEcran ? "checkmark" : "arrow.up.to.line")
+            if let e = empechement { etat("lock.fill", .orange, e) }
+            else if VoieEcriture.pour(mcu) == .cableSeul { ConseilMiseAJour() }
+            if m.confirmation {
+                ConfirmationLogo(m: m)
+            } else {
+                HStack {
+                    Text("Writing takes about 1 min 30; the Edge's picture goes off twice.").font(.system(size: 11)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button {
+                        m.envoyer(demander: true)
+                    } label: {
+                        Label(m.dejaSurEcran ? "Already on screen" : (m.remiseCorsair ? "Restore the Corsair logo" : "Send to screen"),
+                              systemImage: m.dejaSurEcran ? "checkmark" : "arrow.up.to.line")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(m.resultat == nil || m.erreur != nil || m.calcul || m.dejaSurEcran || empechement != nil)
+                    .help("Reads the screen's image again, then writes it back with this logo (about 1 min 30, after confirmation)")
                 }
-                .buttonStyle(.borderedProminent)
-                .disabled(m.resultat == nil || m.erreur != nil || m.calcul || m.dejaSurEcran)
-                .help("Reads the screen's image again, then writes it back with this logo (about 1 min 30, after confirmation)")
             }
         }
     }
@@ -891,6 +957,36 @@ struct LogoPage: View {
         HStack(alignment: .top, spacing: 5) {
             Image(systemName: icone).foregroundStyle(couleur).font(.system(size: 11))
             Text(texte).font(.system(size: 10)).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+}
+
+/// Confirmation of a logo write, in the page itself. It appears again for every write.
+struct ConfirmationLogo: View {
+    @ObservedObject var m: BootLogoModel
+    @State private var empechement: String?
+
+    private var texte: String {
+        "The Edge's picture goes off twice (≈ 1 min 30). Do not unplug it or let the Mac sleep: if the write is cut, the Edge may stay black."
+            + (m.remiseCorsair ? "" : " At your own risk, voids Corsair's warranty.")
+            + (m.remiseCorsair || m.baseLocale?.octetsCorsair != nil ? "" : " The original Corsair logo cannot be put back.")
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            Ligne(icone: "arrow.up.to.line", teinte: .blue, titre: m.remiseCorsair ? "Restore the Corsair logo?" : "Write this logo?", sousTitre: texte) { EmptyView() }
+            Separateur()
+            Ligne(icone: "square.and.arrow.down", teinte: .gray, titre: "The current firmware is kept on this Mac",
+                  sousTitre: "Reset can put it back.") { EmptyView() }
+        }
+        .background(FondGroupe())
+        AvisConditions(empechement: $empechement)
+        HStack {
+            Spacer()
+            Button("Cancel") { m.confirmation = false }.keyboardShortcut(.cancelAction)
+            Button(m.remiseCorsair ? "Restore" : "Write") { m.envoyer() }.buttonStyle(.borderedProminent)   // no Return key
+                // a setting was just changed: the logo prepared is not the one shown yet
+                .disabled(m.calcul || m.resultat == nil || m.erreur != nil || empechement != nil)
         }
     }
 }

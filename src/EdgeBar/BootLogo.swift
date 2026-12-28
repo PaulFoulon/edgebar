@@ -25,6 +25,8 @@ enum BootLogo {
     struct Bloc: Codable, Equatable {
         let adr: Int; let nom: String; let deg: Int; let dx: Int; let dy: Int; let w: Int; let h: Int; let debutTuiles: Int
         let L: Int; let tuilesMax: Int; let lignes: Int
+        /// Layout of the first display chip version (LogoAncien.swift). Optional: absent from the bases saved earlier.
+        var ancien: Bool? = nil
         var libelle: String { "\(deg)°" }
         /// End of the block and of its line-start table.
         var finZone: Int { adr + 10 + L + 2 * lignes }
@@ -268,22 +270,31 @@ enum BootLogo {
     static func rendu(_ img: [UInt8], _ b: Bloc) throws -> (Pixels, Bloque, Logo) {
         let d = try decode(img, b.adr)
         let lg = try parse(d.nibbles, debutTuiles: b.debutTuiles)
-        return (pixels(lg), d, lg)
+        return (b.ancien == true ? pixelsAncien(lg) : pixels(lg), d, lg)
     }
 
-    /// New image: `base` (512 KB, 0501V_RC21) with the drawing `src` (672×342, 0/1) in all 4 orientations.
+    /// New image: `base` (512 KB) with the drawing `src` (672×342, 0/1) in all the blocks of the profile (0501V_RC21: 4
+    /// orientations; 20250714V1: one block, the drawing being adapted to its size).
     /// Each block keeps its length and address; refused (throw) if the drawing does not fit.
     static func fabriquer(base: [UInt8], dessin src: Pixels, seulement: String? = nil, profil: Profil = profil0501) throws -> Resultat {
-        guard src.count == hauteur, src[0].count == largeur else { throw Erreur("the drawing must be 672×342") }
+        // a drawing read from an old block already has the size of that block
+        let tailleBloc = profil.blocs.contains { $0.ancien == true && src.count == $0.h && src[0].count == $0.w }
+        guard tailleBloc || (src.count == hauteur && src[0].count == largeur) else { throw Erreur("the drawing must be 672×342") }
         var img = base, zones: [Range<Int>] = [], rapports: [Rapport] = []
         for b in profil.blocs {
             if let s = seulement, s != b.nom { continue }
-            let px = placer(tourner(src, b.deg), b.w, b.h, b.dx, b.dy)
+            let ancien = b.ancien == true
+            if ancien, tailleBloc, let (px0, _, _) = try? rendu(img, b), px0 == src {
+                rapports.append(Rapport(nom: b.nom, tuiles: b.tuilesMax, tuilesMax: b.tuilesMax, octets: 10 + b.L, inchange: true)); continue
+            }
+            let dessin = ancien ? adapter(src, b.w, b.h) : placer(tourner(src, b.deg), b.w, b.h, b.dx, b.dy)
+            // what the chip will show: an old block is rendered from 0 to 255
+            let px = ancien ? dessin.map { $0.map { $0 * 255 } } : dessin
             // drawing identical to the block in the base: keep its bytes
             if let (px0, _, _) = try? rendu(img, b), px == px0 {
                 rapports.append(Rapport(nom: b.nom, tuiles: b.tuilesMax, tuilesMax: b.tuilesMax, octets: 10 + b.L, inchange: true)); continue
             }
-            var lg = versLogo(px)
+            var lg = ancien ? try versLogoAncien(dessin, b) : versLogo(dessin)
             guard lg.tiles.count <= b.tuilesMax else {
                 throw Erreur("Orientation \(b.libelle): \(lg.tiles.count) different tiles, the space only allows \(b.tuilesMax). Simplify the image.")
             }
@@ -294,7 +305,7 @@ enum BootLogo {
             var rang = [Int](repeating: 0, count: 16)
             for (i, v) in table.enumerated() { rang[Int(v)] = i }
             let bits = nib.reduce(0) { $0 + lengths[rang[Int($1)]] }
-            guard let pad = bourrage(bits: bits, L: b.L, place: (b.tuilesMax - lg.tiles.count) * 54, table: table) else {
+            guard let pad = bourrage(bits: bits, L: b.L, place: ancien ? placeAncien(lg.tiles.count) : (b.tuilesMax - lg.tiles.count) * 54, table: table) else {
                 throw Erreur("Orientation \(b.libelle): the compressed drawing exceeds the available space (\(bits / 8) bytes for \(b.L)). Simplify the image.")
             }
             let blob = encode(nib + pad, table: table)
@@ -404,11 +415,11 @@ enum BootLogo {
         return CGImageSourceCreateImageAtIndex(s, 0, nil)
     }
 
-    /// 0/1 pixels → image (white on black) for display.
+    /// Pixels → image (white on black) for display: 0/1, or 0–255 for an old block, centered in the usual 672×342.
     static func image(_ px: Pixels) -> CGImage? {
-        let h = px.count, w = px[0].count
+        let h = px.count, l = px[0].count, w = h == hauteur ? max(l, largeur) : l, dx = (w - l) / 2
         var data = [UInt8](repeating: 0, count: w * h)
-        for y in 0..<h { for x in 0..<w where px[y][x] != 0 { data[y * w + x] = 255 } }
+        for y in 0..<h { for x in 0..<l where px[y][x] != 0 { data[y * w + dx + x] = px[y][x] == 1 ? 255 : px[y][x] } }
         guard let prov = CGDataProvider(data: Data(data) as CFData) else { return nil }
         return CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(),
                        bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: prov, decode: nil,

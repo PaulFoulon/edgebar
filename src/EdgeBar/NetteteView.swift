@@ -60,7 +60,10 @@ struct NetteteView: View {
         .frame(maxWidth: .infinity)
     }
 
+    @State private var empechement: String?
     var corrige: Bool { c.etat == .corrige }
+    /// The microcontroller of this Edge is never used to write, so not to repair either.
+    var cableSeul: Bool { VoieEcriture.pour(EdgeFlasher.mcuLu) == .cableSeul }
 
     // MARK: Shared pieces
 
@@ -240,6 +243,8 @@ struct NetteteView: View {
             Text("The Edge's picture goes off and comes back several times, and windows may move between displays: this is normal.")
                 .font(.system(size: 11)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             AvertissementNettete(retirer: retirer)
+            if cableSeul { ConseilMiseAJour() }
+            AvisConditions(empechement: $empechement)
             Toggle(isOn: $d.risqueAccepte) {
                 Text("I understand: I change the memory of the Edge's display chip at my own risk and I lose the Corsair warranty.")
                     .font(.system(size: 11, weight: .medium)).fixedSize(horizontal: false, vertical: true)
@@ -249,7 +254,7 @@ struct NetteteView: View {
                 Spacer()
                 Button("Cancel") { d.retour() }.keyboardShortcut(.cancelAction)
                 Button(retirer ? "Remove the fix" : "Apply the fix") { d.lancer(retirer: retirer) }
-                    .keyboardShortcut(.defaultAction).disabled(!d.risqueAccepte || !c.peutLancer)
+                    .keyboardShortcut(.defaultAction).disabled(!d.risqueAccepte || !c.peutLancer || empechement != nil)
             }
         }
     }
@@ -285,6 +290,8 @@ struct NetteteView: View {
             case .echec(let e, let m):
                 if !c.reparation && (e ?? .lecture) < .ecriture {
                     resultat("xmark.octagon.fill", .red, m, "Nothing was written to the screen.")
+                } else if cableSeul {
+                    resultat("xmark.octagon.fill", .red, m, VoieEcriture.reparationImpossible)
                 } else {
                     resultat("xmark.octagon.fill", .red, m, "The Edge may show no picture: repair it below.")
                     reparationEtapes
@@ -293,7 +300,7 @@ struct NetteteView: View {
             }
             HStack {
                 if case .fini = c.operation { Button("Check the picture") { d.retourTest() } }
-                if case .echec(let e, _) = c.operation, c.reparation || (e ?? .lecture) >= .ecriture {
+                if case .echec(let e, _) = c.operation, !cableSeul, c.reparation || (e ?? .lecture) >= .ecriture {
                     Button("Repair") { d.reparer() }.disabled(!c.peutLancer || CorrectifFlouModel.derniereImageLue() == nil)
                 }
                 Spacer()
@@ -351,6 +358,7 @@ struct NetteteView: View {
             }
             reparationEtapes
             AvertissementNettete(retirer: true)
+            AvisConditions(empechement: $empechement)   // only shown: a black Edge can always be repaired
             HStack {
                 Spacer()
                 Button("Cancel") { d.retour() }.keyboardShortcut(.cancelAction)
@@ -420,7 +428,7 @@ struct AvertissementNettete: View {
             point("At your own risk.", "This change is neither made nor supported by Corsair. Neither the app nor its authors can be held liable for a screen that stops working.")
             point("You void the warranty.", "Rewriting the memory of the display chip voids the Corsair warranty of the screen.")
             point("Do not interrupt it.", "Unplugging the Edge, putting the Mac to sleep or a power cut during the write leaves the Edge without a picture until the image is written again.")
-            point("A copy is kept.", "The image read from the screen is saved in ~/Library/Application Support/EdgeBar/sharp-picture" + (retirer ? "." : ", and the fix can be removed from this page."))
+            point("A copy is kept.", "The image read from the screen is saved in ~/Library/Application Support/EdgeBar/Firmware copies" + (retirer ? "." : ", and the fix can be removed from this page."))
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -27,6 +27,7 @@ enum CorrectifFlou {
     /// Original first descriptor (bytes 54–71) of known display chip versions: removes the fix when no copy was saved.
     static let originaux: [String: [UInt8]] = [
         "0501V_RC21": [0xE8, 0x35, 0x00, 0xA6, 0xA0, 0xD0, 0x78, 0x20, 0x3C, 0x0E, 0x92, 0x00, 0x6D, 0x71, 0x10, 0x00, 0x00, 0x1A],
+        "20250714V1": [0xE8, 0x35, 0x00, 0xA6, 0xA0, 0xD0, 0x78, 0x20, 0x3C, 0x0E, 0x92, 0x00, 0x6D, 0x71, 0x10, 0x00, 0x00, 0x1A],
     ]
     static let entete: [UInt8] = [0, 255, 255, 255, 255, 255, 255, 0]
 
@@ -310,6 +311,7 @@ final class CorrectifFlouModel: ObservableObject {
         retrait = retirer
         reparation = false
         derniereEtape = nil
+        if let e = MilieuApp.empechementEcriture { operation = .echec(nil, e); return }
         etape(.lecture, 0)
         logo.debutRedemarrage(duree: 400)
         logo.ignorerBranchement(secondes: 600)
@@ -317,12 +319,13 @@ final class CorrectifFlouModel: ObservableObject {
         IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
                                     "Writing the XENEON EDGE EDID" as CFString, &assertion)
         let apercuAvant = apercuActif
+        let averti = VoieEcriture.pour(EdgeFlasher.mcuLu) == .cableSeul
         let journal = BootLogoModel.journal()
         let debut = Date()
         Thread {
             var fin: Operation
             do {
-                fin = .fini(try self.executer(retirer: retirer, apercuAvant: apercuAvant, journal: journal))
+                fin = .fini(try self.executer(retirer: retirer, apercuAvant: apercuAvant, averti: averti, journal: journal))
                 journal("=== sharp picture: \(retirer ? "fix removed" : "fix written") in \(Int(Date().timeIntervalSince(debut))) s")
             } catch {
                 journal("sharp picture: FAILED after \(Int(Date().timeIntervalSince(debut))) s: \(error)")
@@ -341,26 +344,9 @@ final class CorrectifFlouModel: ObservableObject {
 
     // MARK: Repair
 
-    /// Image read from the screen before the last write (newest copy in the saved folder), and its chip version.
+    /// Image read from the screen before the last write (SauvegardeFirmware), and its chip version.
     static func derniereImageLue() -> (url: URL, version: String, image: [UInt8])? {
-        let fm = FileManager.default
-        guard let l = try? fm.contentsOfDirectory(at: dossier, includingPropertiesForKeys: [.contentModificationDateKey]) else { return nil }
-        let bins = l.filter { $0.lastPathComponent.hasPrefix("display-chip_") && $0.pathExtension == "bin" }
-            .sorted { (try? $0.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast) ?? .distantPast
-                    > (try? $1.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate ?? .distantPast) ?? .distantPast }
-        guard let u = bins.first, let d = try? Data(contentsOf: u), d.count == EdgeFlasher.taille else { return nil }
-        // display-chip_<version>_<yyyy-MM-dd>_<HH-mm-ss>.bin; the version itself may contain "_" (0501V_RC21)
-        let parts = u.deletingPathExtension().lastPathComponent.split(separator: "_")
-        let img = [UInt8](d)
-        guard parts.count >= 4, CorrectifFlou.ficheUnique(img) != nil else { return nil }
-        let version = parts[1..<(parts.count - 2)].joined(separator: "_")
-        // Integrity: the hash saved next to the image, or, for a verified version, the official image check
-        // (logo areas, EDID fix and the Corsair logo backup copy aside). Otherwise the image is not offered.
-        let sha = try? String(contentsOf: u.appendingPathExtension("sha256"), encoding: .utf8)
-        let intacte = sha.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) == BaseLocale.sha(img) }
-            ?? (BaseLocale.connues[version] != nil && (try? BaseLocale.valider(img, version: version)) != nil)
-        guard intacte else { return nil }
-        return (u, version, img)
+        SauvegardeFirmware.pourReparation(ancien: dossier) { CorrectifFlou.ficheUnique($0) != nil }
     }
 
     /// Repair: the Edge shows no picture after an interrupted write (display chip without a valid image). Writes back
@@ -425,7 +411,7 @@ final class CorrectifFlouModel: ObservableObject {
     }
 
     /// Runs on a dedicated thread. Returns the message shown at the end.
-    private func executer(retirer: Bool, apercuAvant: Bool, journal: @escaping (String) -> Void) throws -> String {
+    private func executer(retirer: Bool, apercuAvant: Bool, averti: Bool, journal: @escaping (String) -> Void) throws -> String {
         journal("=== sharp picture: \(retirer ? "remove" : "write") the fix")
         // 1. the real EDID: preview off first
         if apercuAvant {
@@ -444,8 +430,10 @@ final class CorrectifFlouModel: ObservableObject {
         while !f.present && Date() < attente { RunLoop.current.run(until: Date().addingTimeInterval(0.1)) }
         let v = f.lireVersions()
         guard let version = v.affichage else { throw CorrectifFlou.Erreur("display chip version unreadable (is the Edge plugged in over USB?)") }
-        guard v.mcu?.contains(EdgeFlasher.versionMcu) ?? false else {
-            throw CorrectifFlou.Erreur("microcontroller \(v.mcu ?? "unknown"): the app only knows how to write through \(EdgeFlasher.versionMcu)")
+        switch VoieEcriture.pour(v.mcu) {
+        case .complete: break
+        case .cableSeul: guard averti else { throw CorrectifFlou.Erreur(VoieEcriture.nonAverti) }
+        case .aucune: throw CorrectifFlou.Erreur("microcontroller \(v.mcu ?? "unknown"): version unknown to EdgeBar (nothing written)")
         }
         journal("installed: display chip \(version), microcontroller \(v.mcu ?? "?")")
         // 3. the whole image, read from the screen. Leaving the read mode restarts the display chip, and the Edge's USB
@@ -480,6 +468,8 @@ final class CorrectifFlouModel: ObservableObject {
               CorrectifFlou.sommeJuste(Array(image[a..<a + 128])) else { throw CorrectifFlou.Erreur("patch check failed (nothing written)") }
         try Self.sauver(avant: img, adresse: a, descripteur: Array(fiche[54..<72]), version: version, retirer: retirer)
         journal(String(format: "EDID at 0x%X: %d byte(s) changed; image read saved", a, changes.count))
+        // checked again: the charger may have been unplugged during the read
+        if let e = MilieuApp.empechementEcriture { throw CorrectifFlou.Erreur(e) }
         // 5. write. Leaving the read mode restarted the display chip, and the Edge's USB reconnects (observed on
         // 10 Dec 2026: the channel opened before the read answered nothing): wait for the Corsair channel to come back,
         // with a NEW connection, before writing.
@@ -516,6 +506,7 @@ final class CorrectifFlouModel: ObservableObject {
         guard relu == Array(image[0..<n]) else {
             throw CorrectifFlou.Erreur("the first \(n / 1024) KB read back differ from the image written")
         }
+        SauvegardeFirmware.epurer(version: version)
         journal("check: EDID received \(retirer ? "without" : "with") the fix, first \(n / 1024) KB read back identical to the image written")
         return retirer ? "Fix removed: the Edge is back to its original EDID." : "Fix written: the Edge now asks for 2560 × 719."
     }
@@ -571,7 +562,7 @@ final class CorrectifFlouModel: ObservableObject {
             var bonnes = 0
             while f.present, idUSB() == dernier, bonnes < 3 {
                 let v = f.lireVersions()
-                guard v.affichage == version, v.mcu?.contains(EdgeFlasher.versionMcu) ?? false else { break }
+                guard v.affichage == version, VoieEcriture.pour(v.mcu) != .aucune else { break }
                 bonnes += 1
                 if bonnes < 3 { Thread.sleep(forTimeInterval: 1) }
             }
@@ -584,22 +575,14 @@ final class CorrectifFlouModel: ObservableObject {
         throw CorrectifFlou.Erreur("the Edge's Corsair channel does not answer after the read (nothing written): unplug and replug the Edge, then try again")
     }
 
-    // MARK: Saved copies (~/Library/Application Support/EdgeBar/sharp-picture)
+    // MARK: Original preferred mode (~/Library/Application Support/EdgeBar/sharp-picture). The images saved there by earlier
+    // EdgeBar versions are only read (SauvegardeFirmware).
 
     private struct Sauvegarde: Codable { let version: String; let adresse: Int; let descripteur: [UInt8] }
     static var dossier: URL {
         let d = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Application Support/EdgeBar/sharp-picture")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
         return d
-    }
-
-    /// The image read from the screen just before a write (fix or logo), with its hash: what the repair writes back if
-    /// the write is interrupted.
-    static func sauverImageLue(_ img: [UInt8], version: String) throws {
-        let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd_HH-mm-ss"
-        let u = dossier.appendingPathComponent("display-chip_\(version)_\(f.string(from: Date())).bin")
-        try Data(img).write(to: u)
-        try BaseLocale.sha(img).write(to: u.appendingPathExtension("sha256"), atomically: true, encoding: .utf8)
     }
 
     /// Original first descriptor of the EDID at `adresse`: the one saved before the fix was written, otherwise the
@@ -610,7 +593,7 @@ final class CorrectifFlouModel: ObservableObject {
 
     /// Before writing: the image read (to put it back by hand if needed) and, when fixing, the original descriptor.
     private static func sauver(avant img: [UInt8], adresse: Int, descripteur: [UInt8], version: String, retirer: Bool) throws {
-        try sauverImageLue(img, version: version)
+        try SauvegardeFirmware.enregistrer(img, version: version)
         if !retirer {
             try JSONEncoder().encode(Sauvegarde(version: version, adresse: adresse, descripteur: descripteur))
                 .write(to: dossier.appendingPathComponent("original-preferred-mode.json"))

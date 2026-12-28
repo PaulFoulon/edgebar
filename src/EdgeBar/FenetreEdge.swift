@@ -2,8 +2,8 @@
 // At the top, a drawing of the Edge (it shows the logo in the Edge, or the chosen logo on the Boot logo page), its
 // name and its connection. Below, one group per chip of the display, with the chip's firmware version facing its name,
 // and the Mac settings (no chip involved).
-// Image (brightness, backlight, contrast, sharpness, colors, presets), Boot logo and Sharp picture open a page in the
-// window. Touch panel firmware and reset open as sheets of this window: there is only ever one window.
+// Image (brightness, backlight, contrast, sharpness, colors, presets), Boot logo, Sharp picture and Firmware open a page in the
+// window. Firmware installations and reset open as sheets of this window: there is only ever one window.
 // While the window is open, EdgeBar shows in the Dock and in Cmd-Tab; once closed, it is a menu bar icon again.
 // Moving between pages is one animation for the whole window (Navigation.aller): header, Edge, texts and content
 // move together, and the window's height follows its content (FenetreEdge.ajusterHauteur).
@@ -11,7 +11,7 @@ import AppKit
 import SwiftUI
 
 /// Page shown in the EdgeBar window.
-enum PageFiche { case accueil, image, logo, nettete }
+enum PageFiche { case accueil, image, logo, nettete, firmware }
 
 final class Navigation: ObservableObject {
     static let shared = Navigation()
@@ -182,18 +182,42 @@ struct FondGroupe: View {
     }
 }
 
+/// A chip's firmware version, facing its name: opens the Firmware page. `signaler`: orange dot, something to install.
+struct BoutonVersion: View {
+    let version: String
+    let signaler: Bool
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                if signaler { Circle().fill(.orange).frame(width: 6, height: 6) }
+                Text(version).font(.system(size: 11, design: .monospaced))
+                Image(systemName: "chevron.right").font(.system(size: 8, weight: .semibold))
+            }
+            .padding(.horizontal, 6).padding(.vertical, 2)
+            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(Color.primary.opacity(0.07)))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+}
+
 /// A titled group of rows. `version`: the chip's firmware version, facing its name.
 struct Groupe<Content: View>: View {
     let titre: String
     var version: String? = nil
     var aide: String? = nil
+    var bouton: BoutonVersion? = nil
     @ViewBuilder var content: Content
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline) {
                 Text(titre).font(.system(size: 11, weight: .semibold))
                 Spacer()
-                if let version {
+                if let bouton {
+                    bouton.help(aide ?? "")
+                } else if let version {
                     Text(version).font(.system(size: 11, design: .monospaced)).textSelection(.enabled).help(aide ?? "")
                 }
             }
@@ -323,6 +347,7 @@ struct FicheView: View {
     @ObservedObject var logo = BootLogoModel.shared
     @ObservedObject var nettete = CorrectifFlouModel.shared
     @ObservedObject var nav = Navigation.shared
+    @ObservedObject var firmware = FirmwareModel.shared
 
     var isUser: Bool { (m.values[kMode] ?? kPresetUser) == kPresetUser }
 
@@ -336,9 +361,10 @@ struct FicheView: View {
             if nav.page != .accueil { enTetePage.transition(.opacity) }
             hero
             switch nav.page {
-            case .logo: LogoPage(m: logo).transition(Self.entree)
+            case .logo: LogoPage(m: logo, mcu: m.versions?.microcontroleur).transition(Self.entree)
             case .image: if m.connected { pageImage.transition(Self.entree) } else { absent.transition(Self.entree) }
             case .nettete: if let d = nav.nettete { NetteteView(d: d).transition(Self.entree) }
+            case .firmware: if m.connected { FirmwarePage(m: m).transition(Self.entree) } else { absent.transition(Self.entree) }
             case .accueil: if m.connected { accueil.transition(Self.entree) } else { absent.transition(Self.entree) }
             }
         }
@@ -360,7 +386,7 @@ struct FicheView: View {
     /// Sub-page: back to the main page (Sharp picture: to its previous step first), and the page's name.
     var enTetePage: some View {
         ZStack {
-            Text(nav.page == .logo ? "Boot logo" : nav.page == .nettete ? "Sharp picture" : "Image")
+            Text(nav.page == .logo ? "Boot logo" : nav.page == .nettete ? "Sharp picture" : nav.page == .firmware ? "Firmware" : "Image")
                 .font(.system(size: 13, weight: .semibold))
             HStack {
                 if let d = nav.nettete, nav.page == .nettete {
@@ -402,6 +428,7 @@ struct FicheView: View {
         case .logo: return "Preview: what the Edge shows at power-on"
         case .image: return "Brightness, colors, sharpness and presets"
         case .nettete: return "Check whether the picture is slightly blurry, fix it or remove the fix"
+        case .firmware: return "The version in each chip, and what can be installed"
         case .accueil:
             if m.connected { return "Connected over USB-C" }
             return logo.redemarrageDepuis != nil ? "Restarting…" : "Not detected"
@@ -425,8 +452,14 @@ struct FicheView: View {
         .onAppear { if m.versions?.complet != true { m.lireVersions() } }
     }
 
+    /// Group of a chip; its version opens the Firmware page on this chip.
+    func groupePuce<C: View>(_ p: Puce, version v: String?, aide: String, @ViewBuilder _ contenu: () -> C) -> some View {
+        Groupe(titre: p.nom, aide: aide + ". Opens its firmware versions",
+               bouton: BoutonVersion(version: version(v), signaler: firmware.catalogue(m).etat(p).aSignaler) { firmware.ouvrir(p) }, content: contenu)
+    }
+
     var groupeAffichage: some View {
-        Groupe(titre: "Display chip", version: version(m.versions?.affichage), aide: "Realtek · image, colors, boot logo") {
+        groupePuce(.affichage, version: m.versions?.affichage, aide: "Realtek · image, colors, boot logo") {
             LigneNav(icone: "sun.max.fill", teinte: .purple, titre: "Image", valeur: resumeImage) { nav.aller(.image) }
             Separateur()
             LigneNav(icone: "photo.fill", teinte: .blue, titre: "Boot logo", valeur: resumeLogo) { nav.aller(.logo) }
@@ -468,7 +501,7 @@ struct FicheView: View {
     }
 
     var groupeMicro: some View {
-        Groupe(titre: "Microcontroller", version: version(m.versions?.microcontroleur), aide: "STM32 · Corsair channel, position sensor") {
+        groupePuce(.microcontroleur, version: m.versions?.microcontroleur, aide: "STM32 · Corsair channel, position sensor") {
             Ligne(icone: "rotate.right", teinte: .teal, titre: "Auto-rotation", sousTitre: "Position sensor: \(m.rotation)°") {
                 Toggle("Auto-rotation", isOn: $m.autoRotate).toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
@@ -477,55 +510,38 @@ struct FicheView: View {
     }
 
     var groupeDalle: some View {
-        let v = m.versions?.dalle ?? ""
-        let dm = FirmwareLibre.multipointALaDemande(v), mt = v.hasSuffix("-mt")
-        return Groupe(titre: "Touch panel", version: version(m.versions?.dalle), aide: "WCH · touch") {
+        groupePuce(.dalle, version: m.versions?.dalle, aide: "WCH · touch") {
             Ligne(icone: "hand.tap.fill", teinte: .indigo, titre: "Touch on the Edge") {
                 Toggle("Touch on the Edge", isOn: $m.touchEnabled).toggleStyle(.switch).controlSize(.small).labelsHidden()
             }
             .help("Touching the Edge clicks on the Edge, even when rotated. Tap = click, long press = right-click, drag = drag. Off: original macOS behavior (touch acts on the main display).")
             if m.touchEnabled && !m.touchAllowed { permission }
             Separateur()
-            Ligne(icone: "hand.point.up.left.and.text", teinte: .indigo, titre: "Multi-touch",
-                  sousTitre: dm ? "Two-finger scroll, zoom and right-click" : mt ? "Permanent (-mt firmware)"
-                    : m.versions == nil ? "Touch panel version unknown" : "Requires the open-source firmware") {
-                Toggle("Multi-touch", isOn: dm ? $m.multipoint : .constant(mt))
-                    .toggleStyle(.switch).controlSize(.small).labelsHidden()
-                    .disabled(!dm || !m.touchEnabled)
-            }
-            .help(dm ? "Two-finger gestures on the Edge" : "Multi-touch requires the open-source firmware: Firmware › Install…")
-            Separateur()
-            ligneFirmware
+            ligneMultipoint
         }
     }
 
-    /// Touch panel firmware: the open-source firmware shipped with the app, or another file chosen in the Finder
-    /// (at the user's own risk). Also the way to restart a touch panel left on its bootloader after an interruption.
-    var ligneFirmware: some View {
-        let v = m.versions?.dalle ?? ""
-        let surChargeur = TouchFlasher.chargeurPresent
-        let presente = !v.isEmpty || surChargeur
-        let libre = FirmwareLibre.image() != nil
-        let note = v.contains("-libre") ? "Open-source firmware" : v.hasSuffix("-dm") ? "Multi-touch with the app"
-            : v.hasSuffix("-mt") ? "Permanent multi-touch" : "Corsair or other firmware"
-        let sousTitre = surChargeur ? "On its bootloader (installation interrupted): install again to bring it back"
-            : !libre ? "Open-source firmware missing from the app or corrupted: rebuild the app"
-            : v.isEmpty ? "Version unknown" : note
-        return Ligne(icone: "cpu", teinte: .mint, titre: "Firmware", sousTitre: sousTitre,
-                     couleurSousTitre: surChargeur ? .orange : !libre ? .red : .secondary) {
-            Menu("Install…") {
-                Button(v == FirmwareLibre.version ? "Reinstall the open-source firmware \(FirmwareLibre.version)"
-                       : "Open-source firmware \(FirmwareLibre.version)") { DalleWindow.shared.show(.libre, edge: m) }
-                    .disabled(!libre)
-                Button("Another firmware file…") {
-                    if let source = DalleWindow.choisirFichier() { DalleWindow.shared.show(source, edge: m) }
-                }
-            }
-            .controlSize(.small)
-            .fixedSize()
-            .disabled(DalleModel.ecritureEnCours || !presente)
+    /// With a firmware that has no multi-touch, turning it on opens the Firmware page, where one that has it can be installed.
+    var ligneMultipoint: some View {
+        let etat = firmware.catalogue(m).multipoint
+        let aInstaller = etat == .autreFirmware || etat == .interrompu
+        let sousTitre: String
+        switch etat {
+        case .possible: sousTitre = "Two-finger scroll, zoom and right-click"
+        case .permanent: sousTitre = "Permanent (-mt firmware)"
+        case .autreFirmware: sousTitre = "Needs another firmware"
+        case .interrompu: sousTitre = "Firmware installation interrupted"
+        case .inconnu: sousTitre = "Touch panel version unknown"
         }
-        .help("Open-source firmware (GPL-3.0) shipped with the app: multi-touch with the app, one-finger mouse without it. About 1 minute. Or another file chosen in the Finder (for example a Corsair firmware), at your own risk.")
+        return Ligne(icone: "hand.point.up.left.and.text", teinte: .indigo, titre: "Multi-touch", sousTitre: sousTitre,
+                     couleurSousTitre: aInstaller ? .orange : .secondary) {
+            Toggle("Multi-touch", isOn: etat == .possible ? $m.multipoint
+                   : Binding(get: { etat == .permanent }, set: { _ in firmware.ouvrir(.dalle, raison: .multipoint) }))
+                .toggleStyle(.switch).controlSize(.small).labelsHidden()
+                .disabled(aInstaller ? false : etat != .possible || !m.touchEnabled)
+        }
+        .help(aInstaller ? "Multi-touch needs the open-source firmware shipped with EdgeBar: turning it on opens the Firmware page"
+              : "Two-finger gestures on the Edge")
     }
 
     var groupeMac: some View {
@@ -592,6 +608,9 @@ struct FicheView: View {
     var pied: some View {
         HStack {
             if m.connected {
+                Button { firmware.ouvrir() } label: { Label("Firmware…", systemImage: "cpu") }
+                    .help("The version in each chip of the Edge, and what can be installed or put back")
+                    .padding(.trailing, 12)
                 Button { m.askReset() } label: { Label("Factory reset…", systemImage: "arrow.counterclockwise") }
                     .help("Factory reset of the display: mode, colors, brightness, contrast, sharpness; optionally, the original Corsair logo and, if the screen has it, removal of the sharp picture fix. Presets P1–P3 are kept. The touch panel firmware is not restored: that needs its file.")
             }
@@ -716,6 +735,7 @@ struct FicheView: View {
                 Image(systemName: "cable.connector").font(.system(size: 28)).foregroundStyle(.tertiary)
                 Text("Display not detected").font(.system(size: 13, weight: .medium))
                 Text("Connect the XENEON EDGE over USB‑C").font(.system(size: 12)).foregroundStyle(.secondary)
+                EcranNoir(m: m)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 24)

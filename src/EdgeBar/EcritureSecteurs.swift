@@ -200,7 +200,7 @@ struct GardeSecteurs {
 // MARK: Errors
 
 enum ErreurSecteurs: Error, CustomStringConvertible {
-    /// Nothing was written to the flash: the microcontroller path can be used as before.
+    /// Nothing was written to the flash, or the previous image was put back: the microcontroller path can be used as before.
     case indisponible(String)
     /// The flash was written but could not be checked: the whole image must be written again (microcontroller).
     case echec(String)
@@ -234,10 +234,14 @@ final class SessionISP {
     static let etatsConnus: Set<UInt8> = [0xFC, 0x04]
     static let jedec: [UInt8] = [0x5E, 0x60, 0x14]
 
-    let liaison: LiaisonISP
+    private(set) var liaison: LiaisonISP
     var garde: GardeSecteurs
     var journal: (String) -> Void
     private(set) var sr1Origine: UInt8 = 0xFC
+    /// Starting state of the last write session: put back by a second try that finds the protection still lifted (00),
+    /// because the chip restarted by itself in the middle of the first one.
+    private static var etatAvantCoupure: UInt8 = 0xFC
+    private var sr1Trouve: UInt8 = 0xFC
     private var wpLevee = false
     private var aRemettre: [(adr: UInt16, v: UInt8)] = []
     private var pageInitiale: UInt8?
@@ -252,6 +256,34 @@ final class SessionISP {
         self.liaison = liaison
         self.garde = GardeSecteurs(autorises: autorises)
         self.journal = journal
+    }
+
+    /// After a failure in the middle of the sectors: writes `connue` back into `secteurs` BEFORE leaving ISP mode, so that
+    /// the chip never restarts on a half-written image. The video link may be cut for a while: taken again
+    /// (`reconnecter`), 8 tries. False: not put back; throws if the chip left ISP mode by itself.
+    func annuler(_ secteurs: [Int], connue: [UInt8], reconnecter: () -> LiaisonISP?) throws -> Bool {
+        for essai in 1...8 {
+            liaison.pause(essai == 1 ? 0.5 : 2)
+            if let n = reconnecter() { liaison = n }
+            guard let v = liaison.lire(0x6F) else { continue }           // link still cut
+            if v & 0x80 == 0 { throw perte("before putting the previous image back") }
+            do {
+                if try lireSR(0x05) != 0x00 {
+                    _ = try srVolatil(0x00)
+                    guard try lireSR(0x05) == 0x00 else { continue }
+                }
+                var tous = true
+                for t in secteurs where try reecrire(t, Array(connue[t..<t + GardeSecteurs.taille])) == nil { tous = false }
+                guard tous else { return false }                         // the flash itself refuses: no use insisting
+                for t in stride(from: 0, to: connue.count, by: GardeSecteurs.taille)
+                    where try crcObligatoire(t, t + GardeSecteurs.taille - 1) != crc8Puce(connue[t..<t + GardeSecteurs.taille]) { return false }
+                return true
+            } catch let a as Arret {
+                if a.perte { throw a }
+                journal("putting the previous image back, try \(essai): \(a.message)")
+            }
+        }
+        return false
     }
 
     // MARK: Filtered access
@@ -373,15 +405,22 @@ final class SessionISP {
     /// Edge's USB reconnects (the app waits before writing through the microcontroller).
     static var derniereSortie = Date.distantPast
 
-    /// Leaves ISP mode (0x6F = 01, 2 s, 00): the chip restarts.
-    func sortir() {
-        _ = liaison.ecrire(0x6F, 0x01); liaison.pause(2); _ = liaison.ecrire(0x6F, 0x00)
+    /// Leaves ISP mode (0x6F = 01, 2 s, 00): the chip restarts. If the video link is cut, tried again for ≈ 15 s: otherwise
+    /// the Edge would stay black until it is unplugged.
+    func sortir(reconnecter: () -> LiaisonISP? = { nil }) {
+        for _ in 0..<10 {
+            if liaison.ecrire(0x6F, 0x01) { break }
+            liaison.pause(1.5)
+            if let n = reconnecter() { liaison = n }
+        }
+        liaison.pause(2); _ = liaison.ecrire(0x6F, 0x00)
         Self.derniereSortie = Date()
     }
 
     /// Flash ID and status registers. For a write: known state 1 (kept to be put back exactly), state 2 without CMP or
     /// SRP1, command path (WREN/WRDI), program opcodes set and checked.
-    func controles(ecriture: Bool) throws {
+    /// `reprise`: second try after an interrupted write, state 00 (left by the first one) accepted too.
+    func controles(ecriture: Bool, reprise: Bool = false) throws {
         try ecrire(0x60, 0x46); try ecrire(0x61, 0x9F)
         let jid: [UInt8?] = try lancer(0x46) ? [liaison.lire(0x67), liaison.lire(0x68), liaison.lire(0x69)] : [nil, nil, nil]
         let sr1 = try lireSR(0x05), sr2 = try lireSR(0x35)
@@ -389,11 +428,13 @@ final class SessionISP {
                        sr1.map { String(format: "%02X", $0) } ?? "—", sr2.map { String(format: "%02X", $0) } ?? "—"))
         guard jid.compactMap({ $0 }) == Self.jedec else { throw Arret(message: "unexpected flash (5E 60 14 expected)", perte: false) }
         guard ecriture else { return }
-        guard let s1 = sr1, Self.etatsConnus.contains(s1), let s2 = sr2, s2 & 0x41 == 0 else {
+        guard let s1 = sr1, Self.etatsConnus.contains(s1) || (reprise && s1 == 0x00), let s2 = sr2, s2 & 0x41 == 0 else {
             throw Arret(message: "unexpected status registers for a write (FC or 04 expected)", perte: false)
         }
-        sr1Origine = s1
-        garde.srAdmis = s1 & 0x80 != 0 ? [0x00, 0xBC, s1] : [0x00, s1]
+        sr1Trouve = s1
+        sr1Origine = Self.etatsConnus.contains(s1) ? s1 : Self.etatAvantCoupure
+        Self.etatAvantCoupure = sr1Origine
+        garde.srAdmis = s1 & 0x80 != 0 ? [0x00, 0xBC, s1] : [0x00, sr1Origine]
         _ = try commandeSimple(0x06)
         let apresWren = try lireSR(0x05)
         _ = try commandeSimple(0x04)
@@ -409,7 +450,7 @@ final class SessionISP {
     func leverProtection() throws {
         try controleISP("before lifting the protection")
         guard liaison.lire(0x63) == 0x50 else { throw Arret(message: "0x63 ≠ 50h", perte: false) }
-        if sr1Origine & 0x80 != 0 {
+        if sr1Trouve & 0x80 != 0 {
             _ = try srVolatil(0xBC)
             let temoin = try lireSR(0x05)
             guard temoin == sr1Origine else {
@@ -434,7 +475,7 @@ final class SessionISP {
         liaison.pause(0.01)
         _ = try srVolatil(0x00)
         guard try lireSR(0x05) == 0x00 else { throw Arret(message: "the flash protection does not lift", perte: false) }
-        journal("protection lifted (\(p.nom), starting state \(String(format: "%02X", sr1Origine)))")
+        journal("protection lifted (\(p.nom), starting state \(String(format: "%02X", sr1Trouve)))")
     }
 
     /// Erases the armed sector and waits for the end.
@@ -627,8 +668,11 @@ enum RTDSecteurs {
     /// Only the sectors that differ are written, and they must all be in `autorises` (otherwise unavailable, nothing
     /// written). Order: the sectors most fully rewritten first (logo: 0x64000, 0x63000, 0x65000, then 0x62000 which holds
     /// 2.4 KB of the chip's tables). Before: the whole chip must match `connue`; after: `cible`.
-    static func ecrire(cible: [UInt8], connue: [UInt8], autorises: Set<Int>, liaison: LiaisonISP,
-                       journal: @escaping (String) -> Void, progression: (Double) -> Void = { _ in }) throws -> String {
+    /// `reprise`: second try after an interrupted write (`connue` read again in full since).
+    /// Failure in the middle of the sectors: `connue` is put back before the chip restarts (then: unavailable, the screen
+    /// holds the image it had).
+    static func ecrire(cible: [UInt8], connue: [UInt8], autorises: Set<Int>, liaison: LiaisonISP, reprise: Bool = false,
+                       reconnecter: () -> LiaisonISP? = { nil }, journal: @escaping (String) -> Void, progression: (Double) -> Void = { _ in }) throws -> String {
         guard cible.count == taille, connue.count == taille else { throw ErreurSecteurs.indisponible("images of an unexpected size") }
         var changes: [Int: Int] = [:]
         for i in 0..<taille where cible[i] != connue[i] { changes[i & ~0xFFF, default: 0] += 1 }
@@ -643,10 +687,11 @@ enum RTDSecteurs {
         do {
             try s.entrer()
         } catch {
-            s.sortir(); throw ErreurSecteurs.indisponible("\(error)")
+            s.sortir(reconnecter: reconnecter); throw ErreurSecteurs.indisponible("\(error)")
         }
+        var entames: [Int] = [], secteursFinis = false
         do {
-            try s.controles(ecriture: true)
+            try s.controles(ecriture: true, reprise: reprise)
             // 1. the chip must be exactly the known image (checked sector by sector), the second half noted
             for t in stride(from: 0, to: taille, by: 0x1000) {
                 if try s.crcObligatoire(t, t + 0xFFF) != crc8Puce(connue[t..<t + 0x1000]) {
@@ -658,12 +703,14 @@ enum RTDSecteurs {
             // 2. protection, then the sectors
             try s.leverProtection()
             for (k, t) in ordre.enumerated() {
+                entames.append(t)
                 guard let essais = try s.reecrire(t, Array(cible[t..<t + 0x1000])) else {
                     throw SessionISP.Arret(message: String(format: "sector 0x%05lX not written after 3 attempts", t), perte: false)
                 }
                 journal(String(format: "sector 0x%05lX written and read back (%ld attempt(s))", t, essais))
                 progression(0.1 + 0.8 * Double(k + 1) / Double(ordre.count))
             }
+            secteursFinis = true
             s.remise()
             // 3. state put back, the whole chip = the image written, the second half unchanged
             let fin = try s.lireSR(0x05)
@@ -677,13 +724,20 @@ enum RTDSecteurs {
                 throw SessionISP.Arret(message: "the second half of the flash changed", perte: false)
             }
             progression(1)
-            s.sortir()
+            s.sortir(reconnecter: reconnecter)
             return String(format: "written over the video cable: %ld sector(s) (%@), %.1f s; the rest of the flash unchanged",
                           ordre.count, ordre.map { String(format: "0x%05lX", $0) }.joined(separator: ", "), Date().timeIntervalSince(t0))
         } catch let a as SessionISP.Arret {
             if a.perte { throw ErreurSecteurs.perteISP(a.message, ecritureCommencee: s.ecritureCommencee) }
+            var annulee = false
+            if s.ecritureCommencee, !secteursFinis {
+                journal("\(a.message): putting the previous image back")
+                do { annulee = try s.annuler(entames, connue: connue, reconnecter: reconnecter) }
+                catch { throw ErreurSecteurs.perteISP(a.message, ecritureCommencee: true) }
+            }
             s.remise()
-            s.sortir()
+            s.sortir(reconnecter: reconnecter)
+            if annulee { throw ErreurSecteurs.indisponible(a.message + "; the previous image was put back") }
             throw s.ecritureCommencee ? ErreurSecteurs.echec(a.message) : ErreurSecteurs.indisponible(a.message)
         }
     }

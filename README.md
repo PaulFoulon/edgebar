@@ -28,6 +28,8 @@ window. It asks before installing, then restarts on the new version, keeping you
 ## Features
 
 - **Display settings**: brightness, contrast, sharpness, colors, and three presets.
+- **Firmware copies**: before each change to the display chip, EdgeBar saves its firmware on your Mac. For each version, it keeps
+  the original copy and the one before the last change. The Firmware page and the reset window can put them back.
 - **Automatic rotation**: the picture turns with the screen.
 - **Touch**: tap, click and drag right on the Edge. Two-finger scroll and right-click with the open-source touch
   firmware included in the app.
@@ -41,7 +43,13 @@ window. It asks before installing, then restarts on the new version, keeping you
 - **Nexus World**: download, update and launch an animated world on the Edge ([separate program](src/Resources/NexusWorld-NOTICE.txt)).
 - **Boot logo**: show your own image when the Edge starts, or put the Corsair logo back.
 - **Sharp picture**: fixes the slightly blurry picture of some units.
-- **Touch panel firmware**: install the open-source firmware ([source](src/touch-firmware/README.md)).
+- **Firmware page**: click a chip's version to see what is installed and what can be installed or put back. Choose a file and
+  EdgeBar recognizes it: Corsair's updater, a touch panel firmware or a copy.
+- **Touch panel firmware**: install the open-source firmware ([source](src/touch-firmware/README.md)), or put Corsair's back from
+  Corsair's own updater. You can also install your own `.bin` file, at your own risk.
+- **Corsair firmware update** (experimental): update an older Edge from your Mac with Corsair's own firmware updater,
+  which you provide. You tick what to install: microcontroller, display chip, touch panel. The microcontroller cannot go back
+  to its previous version.
 
 ## Warning
 
@@ -50,8 +58,9 @@ not made or supported by Corsair, and it may void your warranty.
 
 - Changing the boot logo or fixing the picture rewrites the screen's memory. Do not unplug the Edge or let the Mac
   sleep while it works. Before each write, EdgeBar saves a copy of the screen's memory on your Mac
-  (`~/Library/Application Support/EdgeBar`), so it can be written back if something goes wrong.
-- Going back to Corsair's touch firmware needs its original file, which EdgeBar does not include.
+  (`~/Library/Application Support/EdgeBar/Firmware copies`), so it can be written back if something goes wrong.
+- Going back to Corsair's touch firmware needs Corsair's firmware updater (a Windows program that EdgeBar only reads),
+  which EdgeBar does not include: download it before you install another firmware.
 - EdgeBar only goes online to check for updates.
 
 ## Uninstall

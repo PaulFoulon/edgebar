@@ -62,6 +62,6 @@ struct FirmwareVersions: Equatable {
         let fin = Date().addingTimeInterval(1.5)
         while boite.reponse.isEmpty && Date() < fin { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
         guard !boite.reponse.isEmpty else { return nil }
-        return String(decoding: boite.reponse.dropFirst(1).prefix(20).filter { $0 >= 32 && $0 < 127 }, as: UTF8.self)
+        return TouchFlasher.texteVersion(boite.reponse.dropFirst(1).prefix(20))   // some versions are padded with spaces
     }
 }

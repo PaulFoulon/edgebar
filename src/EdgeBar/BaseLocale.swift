@@ -5,6 +5,7 @@
 //   - each 4 KB slice is checked during the read by the chip's CRC (EdgeLogoReader.lireImage);
 //   - known version (0501V_RC21): the SHA-256 hash of the image, with the logo areas masked, must match that of the
 //     official image; the Corsair logo is recognized by the hash of its areas;
+//   - 20250714V1: same check, against the image read from one screen. If it differs, the logo is shown but not writable;
 //   - other version: the 4 blocks of the original logo must be found and consistent (BootLogo.detecterProfil).
 // The base may also hold, in free space, a backup copy of the original Corsair logo written by EdgeBar (SecoursLogo):
 // it is ignored by the official hash check, and it lets the app put the Corsair logo back even if the screen showed
@@ -19,6 +20,8 @@ struct BaseLocale {
     let corsair: Bool
     /// Original Corsair logo areas from the backup copy kept in the image (SecoursLogo), if there is a valid one.
     var secours: [UInt8]? = nil
+    /// The whole image is the known one: a logo can be written from it. False: the logo can only be shown.
+    var reconnue = true
 
     /// Original Corsair logo areas: those of the base, or those of its backup copy.
     var octetsCorsair: [UInt8]? { corsair ? BootLogo.octetsZones(image, profil) : secours }
@@ -33,7 +36,22 @@ struct BaseLocale {
         "0501V_RC21": (BootLogo.profil0501,
                        "143ed0f940503a4432bf2eff843673d2bd3bbc736545c38610645ff0226765c6",
                        "111807de89d5f90340b67940654e8969325d6829792f1ff75df0fecd42a02e60"),
+        "20250714V1": (BootLogo.profil20250714,
+                       "0433139a5055d60b687418eaf1cdca1891c82d9599f74ae0e7b8bb413e96e998",
+                       "a83d265de772a69aefa04e3a1eea9b1255076dc8a99ce016103f12b8cbd7c8dd"),
     ]
+
+    /// Why a logo cannot be written to this screen, or nil. `mcu`: microcontroller version, nil if not read yet (it is
+    /// checked again just before the write).
+    func empechement(mcu: String?) -> String? {
+        if let mcu, VoieEcriture.pour(mcu) == .aucune {
+            return "The logo can be shown but not changed: EdgeBar does not know this Edge's microcontroller version (\(mcu))."
+        }
+        if !reconnue {
+            return "The logo can be shown but not changed: the rest of the image differs from the \(profil.version) version EdgeBar knows."
+        }
+        return nil
+    }
 
     /// Hash of the DRAWING of the original Corsair logo (landscape block, decoded pixels): recognizes it in a chip
     /// version the app does not know, without containing the logo.
@@ -53,13 +71,20 @@ struct BaseLocale {
             let secours = SecoursLogo.lire(img, profil: k.profil)
             var m = secours != nil ? SecoursLogo.effacer(img, profil: k.profil) : img
             for z in k.profil.zones { for i in z { m[i] = 0 } }
+            let corsair = sha(BootLogo.octetsZones(img, k.profil)) == k.shaCorsair
+            if sha(m) != k.shaMasque, k.profil.blocs.contains(where: { $0.ancien == true }),
+               k.profil.blocs.allSatisfy({ (try? BootLogo.rendu(img, $0)) != nil }) {
+                return BaseLocale(image: img, profil: k.profil, corsair: corsair, secours: secours, reconnue: false)
+            }
             guard sha(m) == k.shaMasque else { throw Erreur("the image read does not match the official \(version) version (read it again)") }
-            return BaseLocale(image: img, profil: k.profil, corsair: sha(BootLogo.octetsZones(img, k.profil)) == k.shaCorsair,
-                              secours: secours)
+            return BaseLocale(image: img, profil: k.profil, corsair: corsair, secours: secours)
         }
         // unknown version: the logo blocks are located by their structure. That does not prove the logo is
         // Corsair's (the screen may already hold another logo): only its drawing says so.
-        let p = try BootLogo.detecterProfil(img, version: version)
+        let p: BootLogo.Profil
+        do { p = try BootLogo.detecterProfil(img, version: version) } catch {
+            throw Erreur("display chip version \(version) is not supported: EdgeBar does not know where it keeps its boot logo. This does not mean that the logo is missing, and nothing was changed in the Edge. (\(error))")
+        }
         let dessin = p.blocs.first { $0.deg == 0 }.flatMap { try? BootLogo.rendu(img, $0).0 }
         let corsair = dessin.map { sha($0.flatMap { $0 }) == shaDessinCorsair } ?? false
         return BaseLocale(image: img, profil: p, corsair: corsair)
