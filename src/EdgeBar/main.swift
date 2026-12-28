@@ -714,7 +714,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 }
 
 let app = NSApplication.shared
+app.setActivationPolicy(.accessory)   // before the delegate: its model may take a Dock icon for a moment (BarreEdge)
 let delegate = AppDelegate()
 app.delegate = delegate
-app.setActivationPolicy(.accessory)
 app.run()

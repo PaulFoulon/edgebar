@@ -89,6 +89,7 @@ final class BarreEdge {
     /// whose menu it is.
     private var avaleHaut = false
     private var pidMenu: pid_t = 0
+    private var iconeDepuis: Date?   // the Dock icon taken to turn the option on
     /// When settings different from the option's were first read: taken as the user's choice only if a reading at least
     /// 0.8 s later confirms it.
     private var premierEcart: Date?
@@ -152,9 +153,11 @@ final class BarreEdge {
             if !doit {
                 Journal.ecrire("menu bar on the Edge: off (" + (!voulu ? "turned off" : edge == nil ? "no Edge" : empechement ?? "") + ")")
             }
-            if doit { allumer() } else { eteindre() }
+            if doit { if iconePrete() { allumer(); rendreIcone() } } else { eteindre() }
         } else if doit {
             entretenir()
+        } else {
+            rendreIcone()   // turned off again before the icon was ready
         }
         publier()
     }
@@ -210,6 +213,29 @@ final class BarreEdge {
         entretenir()   // and again every 5 s (verifier)
         installerTap()
         Journal.ecrire("menu bar hidden on the Edge")
+    }
+
+    /// macOS does not draw the kept bar while an application is in front if that application had no Dock icon when
+    /// auto-hide was turned on (measured on macOS 26.6.2, 28 Dec 2026; with a Dock icon at that moment it does, even if the
+    /// icon is removed afterwards). EdgeBar has none while its window is closed: it takes one for that moment, a little
+    /// ahead, since macOS does not take it into account at once during launch. False: not yet, appliquer() runs again.
+    private func iconePrete() -> Bool {
+        if iconeDepuis == nil {
+            if NSApp.activationPolicy() == .regular { return true }
+            NSApp.setActivationPolicy(.regular)
+            iconeDepuis = Date()
+        }
+        if let t = iconeDepuis, Date().timeIntervalSince(t) >= 0.5 { return true }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.55) { [weak self] in self?.appliquer() }
+        return false
+    }
+
+    private func rendreIcone() {
+        guard iconeDepuis != nil else { return }
+        iconeDepuis = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if self?.iconeDepuis == nil, !FenetreEdge.shared.ouverte { NSApp.setActivationPolicy(.accessory) }
+        }
     }
 
     private func eteindre() {

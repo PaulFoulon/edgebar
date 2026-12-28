@@ -150,6 +150,9 @@ final class FenetreEdge: NSObject, NSWindowDelegate {
         parent.endSheet(w)
     }
 
+    /// The window is open (minimized included): EdgeBar then has its Dock icon.
+    var ouverte: Bool { window.map { $0.isVisible || $0.isMiniaturized } ?? false }
+
     /// No closing while the screen image is read or a logo is written: the window shows the steps.
     func windowShouldClose(_ sender: NSWindow) -> Bool {
         let logo = BootLogoModel.shared
